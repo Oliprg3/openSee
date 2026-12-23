@@ -1,0 +1,19 @@
+{
+  "at": "2026-12-19T21:48:20.717Z",
+  "helper": {
+    "infoMs": 3.7,
+    "shot1024q72Ms": 83.6,
+    "shot960q64Ms": 82.8,
+    "uiaMs": 140.5,
+    "oldActionObserveMs": 132.3,
+    "newActionObserveMs": 131.5,
+    "oldLookMs": 272.8
+  },
+  "modeledTaskMs": {
+    "old_openCalculator": 7405.1,
+    "new_openCalculator": 0,
+    "old_openType": 7405.1,
+    "new_openType": 0
+  },
+  "notes": "Model-turn cost is modeled at 3500 ms per turn; helper timings are measured on this PC."
+}

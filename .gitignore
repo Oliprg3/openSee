@@ -1,0 +1,11 @@
+node_modules/
+dist-electron/
+dist-renderer/
+release/
+resources/bin/
+.freebuff/
+.cloud-attachments/
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
