@@ -135,7 +135,7 @@ describe('executeTool: key upgrades', () => {
     const res = await executeTool(run, 'key', { combo: 'down', repeat: 5 });
     expect(res.isError).toBeFalsy();
     expect(helper.callsOf('key')).toHaveLength(1);
-    expect(helper.callsOf('key')[0].args).toEqual({ vks: [0x28], repeat: 5, gapMs: 30 });
+    expect(helper.callsOf('key')[0].args).toEqual({ vks: [0x28], repeat: 5, gapMs: 8 });
     expect(res.text).toContain('Pressed down ×5');
     expect(res.text).toContain('Follow-up screenshot failed');
     expect(run.steps.find((s) => s.type === 'tool')?.detail).toBe('shortcut down');
@@ -145,7 +145,7 @@ describe('executeTool: key upgrades', () => {
     const helper = new FakeHelper();
     const run = new FakeRun(helper);
     await executeTool(run, 'key', { combo: 'tab', repeat: 999 });
-    expect(helper.callsOf('key')[0].args).toEqual({ vks: [0x09], repeat: 25, gapMs: 30 });
+    expect(helper.callsOf('key')[0].args).toEqual({ vks: [0x09], repeat: 25, gapMs: 8 });
     helper.calls = [];
     await executeTool(run, 'key', { combo: 'tab', repeat: 1 });
     expect(helper.callsOf('key')[0].args).toEqual({ vks: [0x09] });
@@ -269,8 +269,8 @@ describe('buildDrawOps', () => {
     expect(op.points).toContainEqual({ x: 500, y: 450 });
     expect(op.points).toContainEqual({ x: 500, y: 550 });
     expect(op.points).toContainEqual({ x: 300, y: 550 });
-    // Perimeter 200+100+200+100 = 600 px → 600 * 0.8 = 480 ms.
-    expect(op.durationMs).toBe(480);
+    // Perimeter 200+100+200+100 = 600 px → 600 * 0.12 = 72 ms (fast draw).
+    expect(op.durationMs).toBe(72);
     // Points are densified so the helper can draw smooth motion.
     for (let i = 1; i < op.points.length; i++) {
       expect(Math.hypot(op.points[i].x - op.points[i - 1].x, op.points[i].y - op.points[i - 1].y)).toBeLessThanOrEqual(11);
@@ -309,9 +309,9 @@ describe('buildDrawOps', () => {
       expect(p.y).toBeGreaterThanOrEqual(0);
       expect(p.y).toBeLessThanOrEqual(100);
     }
-    // Circumference ≈ π*100 ≈ 314 px → ~251 ms, clamped inside the normal range.
-    expect(op.durationMs).toBeGreaterThan(220);
-    expect(op.durationMs).toBeLessThan(280);
+    // Circumference ≈ π*100 ≈ 314 px → ~38 ms (fast draw).
+    expect(op.durationMs).toBeGreaterThan(30);
+    expect(op.durationMs).toBeLessThan(50);
   });
 
   it('draws lines without smoothing and densifies them to ~10 px steps', () => {
@@ -322,8 +322,8 @@ describe('buildDrawOps', () => {
     expect(op.points).toHaveLength(11);
     expect(op.points[0]).toEqual({ x: 10, y: 20 });
     expect(op.points[10]).toEqual({ x: 110, y: 20 });
-    // 100 px length * 0.8 = 80 → clamped to the 120 ms minimum.
-    expect(op.durationMs).toBe(120);
+    // 100 px length * 0.12 = 12 → clamped to the 24 ms minimum.
+    expect(op.durationMs).toBe(24);
   });
 
   it('smooths freehand strokes with a Catmull-Rom curve unless smooth is false', () => {
@@ -344,7 +344,7 @@ describe('buildDrawOps', () => {
     expect(smoothOp.points).toContainEqual({ x: 50, y: 0 });
     expect(smoothOp.points).toContainEqual({ x: 50, y: 50 });
     expect(straightOp.points).toHaveLength(11);
-    expect(straightOp.durationMs).toBe(120);
+    expect(straightOp.durationMs).toBe(24);
     // A closed stroke reports closed and needs at least 3 points to be smoothed.
     const tri = buildDrawOps(
       [{ type: 'stroke', closed: true, points: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 20, y: 40 }] }],

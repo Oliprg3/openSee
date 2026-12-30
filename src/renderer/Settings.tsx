@@ -104,12 +104,12 @@ export function SettingsApp() {
       <div className="settingsRoot">
         <div className="dragBar">
           <span className="dragBrand">
-            <Mascot size={16} /> openSee
+            <Mascot size={16} /> OpenSee
           </span>
         </div>
         <div className="loadingScreen">
           <Spinner size={24} />
-          <span>Loading openSee…</span>
+          <span>Loading OpenSee…</span>
         </div>
       </div>
     );
@@ -125,7 +125,7 @@ export function SettingsApp() {
     <div className="settingsRoot">
       <div className="dragBar">
         <span className="dragBrand">
-          <Mascot size={16} /> openSee
+          <Mascot size={16} /> OpenSee
         </span>
         <span className="dragSpacer" />
         <button
@@ -150,7 +150,7 @@ export function SettingsApp() {
               <Mascot size={26} />
             </span>
             <div>
-              <div className="sideName">openSee</div>
+              <div className="sideName">OpenSee</div>
               <div className="sideTag">See it. Say it. Done.</div>
             </div>
           </div>
@@ -181,7 +181,7 @@ export function SettingsApp() {
                 </span>
               </div>
             </div>
-            <div className="sideVer">openSee v{app.version}</div>
+            <div className="sideVer">OpenSee v{app.version}</div>
           </div>
         </aside>
         <main className="main" ref={mainRef}>
@@ -219,7 +219,7 @@ function WelcomeSection({ app, patch, notify, go }: SectionProps) {
     setBusy(true);
     try {
       await patch({ onboarded: true });
-      notify("You're all set. Press Ctrl+Shift+Space to open openSee anywhere.");
+      notify("You're all set. Press Ctrl+Shift+Space to open OpenSee anywhere.");
       if (s.engine === 'direct' && !app.activeProviderReady) go('models');
       else go('general');
     } finally {
@@ -239,7 +239,7 @@ function WelcomeSection({ app, patch, notify, go }: SectionProps) {
           See it. Say it. <span className="gradText">Done.</span>
         </h1>
         <p>
-          openSee is a tiny, fast desktop agent that lives at the top of your screen. Ask it to do something on your
+          OpenSee is a tiny, fast desktop agent that lives at the top of your screen. Ask it to do something on your
           computer — it looks at the screen and handles the clicks and typing, with you in control.
         </p>
       </div>
@@ -379,10 +379,10 @@ function WelcomeSection({ app, patch, notify, go }: SectionProps) {
         <span className="welcomeFootHint">
           {engine === 'opencode'
             ? oc.installed
-              ? 'Ready to go — openSee will use OpenCode.'
+              ? 'Ready to go — OpenSee will use OpenCode.'
               : 'You can finish OpenCode setup later in Settings → OpenCode.'
             : app.activeProviderReady
-              ? 'Ready to go — openSee will use your provider.'
+              ? 'Ready to go — OpenSee will use your provider.'
               : 'You can finish provider setup later in Settings → Models & Providers.'}
         </span>
       </div>
@@ -554,7 +554,7 @@ function GeneralSection({ app, patch }: SectionProps) {
   const s = app.settings;
   return (
     <div className="sec">
-      <SectionHead icon="settings2" title="General" sub="How openSee behaves day to day." />
+      <SectionHead icon="settings2" title="General" sub="How OpenSee behaves day to day." />
 
       <Card>
         <Row
@@ -611,7 +611,7 @@ function GeneralSection({ app, patch }: SectionProps) {
         <Row
           icon="userCheck"
           title="Hands-off protection"
-          hint="Automatically pause if you move the mouse or type while openSee is working. Resume whenever you like."
+          hint="Automatically pause if you move the mouse or type while OpenSee is working. Resume whenever you like."
         >
           <Toggle
             checked={s.handsOff}
@@ -620,7 +620,7 @@ function GeneralSection({ app, patch }: SectionProps) {
           />
         </Row>
         <div className="divider" />
-        <Row icon="power" title="Launch at sign-in" hint="Start openSee quietly in the tray when you sign in to Windows.">
+        <Row icon="power" title="Launch at sign-in" hint="Start OpenSee quietly in the tray when you sign in to Windows.">
           <Toggle
             checked={s.launchAtLogin}
             onChange={(v) => void patch({ launchAtLogin: v })}
@@ -662,7 +662,7 @@ function GeneralSection({ app, patch }: SectionProps) {
               <Kbd>Space</Kbd>
             </span>
           }
-          hint="Show or hide openSee from anywhere — even while another app is focused."
+          hint="Show or hide OpenSee from anywhere — even while another app is focused."
         />
         <div className="divider" />
         <Row
@@ -692,12 +692,12 @@ function GeneralSection({ app, patch }: SectionProps) {
               <Kbd>Esc</Kbd>
             </span>
           }
-          hint="Stop an active task instantly, or collapse the panel when openSee is idle."
+          hint="Stop an active task instantly, or collapse the panel when OpenSee is idle."
         />
         <div className="divider" />
-        <Row icon="circleDot" title="Tray icon" hint="Click the tray icon to toggle openSee. Right-click for pause, resume, stop and settings." />
+        <Row icon="circleDot" title="Tray icon" hint="Click the tray icon to toggle OpenSee. Right-click for pause, resume, stop and settings." />
         <div className="divider" />
-        <Row icon="window" title="Settings window" hint="Double-click the tray icon to jump straight here. Closing this window leaves openSee running in the background." />
+        <Row icon="window" title="Settings window" hint="Double-click the tray icon to jump straight here. Closing this window leaves OpenSee running in the background." />
       </Card>
     </div>
   );

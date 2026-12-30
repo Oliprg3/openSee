@@ -16,6 +16,8 @@ import type {
 } from '../shared/types';
 import type {
   CursorEvent,
+  LiveEvent,
+  LiveStartResult,
   OverlayUiState,
   ProviderResult,
   ProviderTestInput,
@@ -105,8 +107,21 @@ const api: OpenSeeApi = {
   runRisk: (decision: RiskDecision) => ipcRenderer.invoke('run:risk', decision) as Promise<boolean>,
   transcribeAudio: (audioBase64: string, mime?: string) =>
     ipcRenderer.invoke('voice:transcribe', { audioBase64, mime }) as Promise<VoiceResult>,
-  speakText: (text: string) => ipcRenderer.invoke('voice:speak', text) as Promise<SpeakResult>,
+  speakText: (text: string, requestId?: string) =>
+    ipcRenderer.invoke('voice:speak', text, requestId) as Promise<SpeakResult>,
+  cancelSpeech: () => {
+    ipcRenderer.send('voice:speak-cancel');
+  },
   onSpeakChunk: (cb) => subscribe<SpeakChunk>('voice:speak-chunk', cb),
+  startLive: (mode: Mode) =>
+    ipcRenderer.invoke('live:start', mode) as Promise<LiveStartResult>,
+  sendLiveAudio: (audioBase64: string) => {
+    ipcRenderer.send('live:audio', audioBase64);
+  },
+  stopLive: () => {
+    ipcRenderer.send('live:stop');
+  },
+  onLiveEvent: (cb) => subscribe<LiveEvent>('live:event', cb),
   quitApp: () => {
     ipcRenderer.send('app:quit');
   },

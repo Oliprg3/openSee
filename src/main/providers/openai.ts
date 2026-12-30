@@ -8,8 +8,11 @@ import {
   lowLatencyEffort,
   nextEffort,
   rememberEffort,
+  rememberThinkingOffRejection,
   rememberToolChoiceRejection,
   resetEffortCache,
+  supportsThinkingOff,
+  thinkingOffRejected,
   toolChoiceRejected,
 } from './effort';
 import {
@@ -122,7 +125,7 @@ export async function openaiChat(req: ChatRequest): Promise<ChatResponse> {
   if (req.provider.apiKey) headers.Authorization = `Bearer ${req.provider.apiKey}`;
   if (/openrouter\.ai/i.test(req.provider.baseUrl)) {
     headers['HTTP-Referer'] = 'https://opensee.local';
-    headers['X-Title'] = 'openSee';
+    headers['X-Title'] = 'OpenSee';
   }
   // OpenRouter has a unified `reasoning` object (maps to Anthropic/Google/OpenAI/... effort), can
   // omit reasoning tokens from the stream, and can route to the lowest-latency upstream endpoint.
@@ -132,13 +135,15 @@ export async function openaiChat(req: ChatRequest): Promise<ChatResponse> {
   const hasTools = tools.length > 0;
   // Force a tool call on each turn (models otherwise tend to answer with plain text or stall);
   // providers/models that reject forced tool choice are remembered and use "auto" instead.
-  const send = (model: string, effort: string | undefined) => ({
+  const send = (model: string, effort: string | undefined, thinkingOff: boolean) => ({
     model,
     messages,
     tools,
     ...(hasTools ? { tool_choice: toolChoiceRejected(req.provider, model) ? 'auto' : 'required' } : {}),
     stream: true,
     ...(effort ? (isOpenRouter ? { reasoning: { effort, exclude: true } } : { reasoning_effort: effort }) : {}),
+    // DeepSeek thinking models: explicitly switch thinking off on gateways that ignore reasoning_effort.
+    ...(thinkingOff ? { thinking: { type: 'disabled' } } : {}),
     ...(isOpenRouter ? { provider: { sort: 'latency' } } : {}),
   });
   let model = req.model;
@@ -146,8 +151,10 @@ export async function openaiChat(req: ChatRequest): Promise<ChatResponse> {
   let res: Response | undefined;
   for (let attempt = 0; attempt < 14; attempt++) {
     const effort = effortFor(req.provider, model);
+    const thinkingOff =
+      !isOpenRouter && effort === 'none' && supportsThinkingOff(model) && !thinkingOffRejected(req.provider, model);
     try {
-      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(send(model, effort)), signal: req.signal });
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(send(model, effort, thinkingOff)), signal: req.signal });
     } catch (e) {
       if ((e as { name?: string })?.name === 'AbortError') throw e;
       throw new LlmError(`Could not reach ${req.provider.label} at ${req.provider.baseUrl}. Check your connection or base URL.`);
@@ -162,6 +169,15 @@ export async function openaiChat(req: ChatRequest): Promise<ChatResponse> {
     // Some models reject a reasoning effort value: step down to the next lower level, or omit it
     // entirely when the parameter itself is unsupported. The result is remembered for later turns.
     if (effort && isEffortRejection(res.status, text)) {
+      // A rejected thinking-off object (e.g. an "always on" model): drop it and keep the effort.
+      // Only remember the rejection when the error is clearly about "thinking", not reasoning_effort.
+      if (thinkingOff) {
+        if (/thinking/i.test(text) && !/reasoning_effort|reasoning\.effort/i.test(text)) {
+          rememberThinkingOffRejection(req.provider, model);
+        }
+        res = undefined;
+        continue;
+      }
       const next = effortParamUnsupported(text) ? null : nextEffort(effort);
       rememberEffort(req.provider, model, next);
       res = undefined;

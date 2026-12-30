@@ -1,4 +1,4 @@
-// System tray icon + menu for openSee.
+// System tray icon + menu for OpenSee.
 import { Menu, Tray, app, nativeImage, type MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import { resourcePath } from './paths';
@@ -35,7 +35,7 @@ export class TrayController {
       this.tray = null;
       return;
     }
-    this.tray.setToolTip('openSee — see it. Say it. Done.');
+    this.tray.setToolTip('OpenSee — see it. Say it. Done.');
     this.tray.on('click', () => this.actions.toggleOverlay());
     this.tray.on('double-click', () => this.actions.openSettings());
     this.refresh(true);
@@ -51,7 +51,7 @@ export class TrayController {
     if (!force && signature === this.lastSignature) return;
     this.lastSignature = signature;
     const items: MenuItemConstructorOptions[] = [
-      { label: 'Open openSee', click: () => this.actions.toggleOverlay() },
+      { label: 'Open OpenSee', click: () => this.actions.toggleOverlay() },
       {
         label:
           this.actions.voiceLabel() === 'Off'
@@ -72,7 +72,7 @@ export class TrayController {
       items.push({ type: 'separator' });
     }
     items.push({
-      label: 'Quit openSee',
+      label: 'Quit OpenSee',
       click: () => {
         app.quit();
       },
@@ -84,7 +84,9 @@ export class TrayController {
     }
     try {
       tray.setToolTip(
-        active ? `openSee — ${status === 'paused' ? 'paused' : status === 'awaiting' ? 'waiting for you' : 'working…'}` : 'openSee — see it. Say it. Done.',
+        active
+          ? `OpenSee — ${status === 'paused' ? 'paused' : status === 'awaiting' ? 'waiting for you' : 'working…'}`
+          : 'OpenSee — see it. Say it. Done.',
       );
     } catch {
       /* ignore */

@@ -517,7 +517,11 @@ export class Runner implements ToolRun, DirectEngineCtx {
       const t = String(a.args.text || '');
       return `Typed "${t.length > 40 ? t.slice(0, 39) + '…' : t}"`;
     }
-    if (a.name === 'key') return `Pressed ${String(a.args.combo || '')}`;
+    if (a.name === 'key') {
+      const repeat = Number(a.args.repeat);
+      const combo = String(a.args.combo || '');
+      return `Pressed ${combo}${Number.isFinite(repeat) && repeat > 1 ? ` ×${Math.round(repeat)}` : ''}`;
+    }
     return `Waited ${a.args.ms ?? 800} ms`;
   }
 
@@ -1200,7 +1204,6 @@ export class Runner implements ToolRun, DirectEngineCtx {
       const fp = (info.foreground?.process || '').toLowerCase();
       if (fp && fp === selfProcessName()) {
         await this.host.helper.restore();
-        await sleep(15);
       }
     } catch {
       /* ignore */
@@ -1224,7 +1227,7 @@ export class Runner implements ToolRun, DirectEngineCtx {
           await before();
           try {
             this.host.hideForCapture?.();
-            await sleep(8);
+            await sleep(2);
             return await h.shot(o);
           } finally {
             this.host.showAfterCapture?.();
@@ -1282,6 +1285,19 @@ export class Runner implements ToolRun, DirectEngineCtx {
         /* the runner does not own the helper's lifetime */
       },
     };
+    // Background screen-change monitor passthroughs (passive, no focus changes or screenshots).
+    if (typeof h.watchStart === 'function') {
+      const watchStart = h.watchStart.bind(h);
+      proxy.watchStart = (o) => watchStart(o);
+    }
+    if (typeof h.watchStop === 'function') {
+      const watchStop = h.watchStop.bind(h);
+      proxy.watchStop = () => watchStop();
+    }
+    if (typeof h.watchState === 'function') {
+      const watchState = h.watchState.bind(h);
+      proxy.watchState = () => watchState();
+    }
     if (typeof h.observe === 'function') {
       const observe = h.observe.bind(h);
       proxy.observe = (o) =>
@@ -1289,7 +1305,7 @@ export class Runner implements ToolRun, DirectEngineCtx {
           await before();
           try {
             this.host.hideForCapture?.();
-            await sleep(8);
+            await sleep(2);
             return await observe(o);
           } finally {
             this.host.showAfterCapture?.();

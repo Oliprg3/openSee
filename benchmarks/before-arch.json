@@ -1,0 +1,26 @@
+{
+  "at": "2026-12-23T23:00:33.336Z",
+  "helper": {
+    "infoMs": 6.6,
+    "shot1024q72Ms": 106.7,
+    "shot1024q64Ms": 100.7,
+    "uiaMs": 192.9,
+    "uiaLookBudgetMs": 165.7,
+    "observeNoUiMs": 106.6,
+    "observeLookMs": 169.3,
+    "observeActionMs": 121,
+    "oldActionObserveMs": 158.3,
+    "newActionObserveMs": 114.6,
+    "oldActionWithUiMs": 351.2,
+    "newActionWithUiMs": 129,
+    "oldLookMs": 351.2,
+    "newLookMs": 177.3
+  },
+  "modeledTaskMs": {
+    "old_openCalculator": 7509.5,
+    "new_openCalculator": 0,
+    "old_openType": 7509.5,
+    "new_openType": 0
+  },
+  "notes": "Model-turn cost is modeled at 3500 ms per turn; helper timings are measured on this PC. Observe = screenshot + info + UIA overlapped in one helper command."
+}

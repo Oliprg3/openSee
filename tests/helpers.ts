@@ -68,6 +68,10 @@ export class FakeHelper implements HelperLike {
   uiaError: Error | null = null;
   /** Optional overlapped command; left undefined so most tests exercise the sequential path. */
   observe?(opts?: ObserveOptions): Promise<ObserveResult>;
+  /** Optional background screen monitor (only tests that exercise smart waits define it). */
+  watchStart?: HelperLike['watchStart'];
+  watchStop?: HelperLike['watchStop'];
+  watchState?: HelperLike['watchState'];
 
   private record(name: string, args?: unknown): void {
     this.calls.push({ name, ...(args !== undefined ? { args } : {}) });

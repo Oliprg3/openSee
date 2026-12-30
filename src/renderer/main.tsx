@@ -24,7 +24,8 @@ function parseHash(): { route: string; params: URLSearchParams } {
 
 function Root() {
   const { route, params } = parseHash();
-  const name = route === 'settings' || route === 'ring' || route === 'guide' || route === 'cursor' ? route : 'pill';
+  const name =
+    route === 'settings' || route === 'ring' || route === 'guide' || route === 'cursor' ? route : 'pill';
 
   useEffect(() => {
     document.documentElement.dataset.route = name;

@@ -51,6 +51,17 @@ export function encodeWavPcm16(samples: Float32Array, sampleRate = VOICE_SAMPLE_
   return new Uint8Array(buffer);
 }
 
+/** Encode float samples (-1..1) as base64 little-endian PCM16 (streaming live audio). */
+export function floatPcm16ToBase64(samples: Float32Array): string {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(i * 2, s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), true);
+  }
+  return bytesToBase64(bytes);
+}
+
 /** Base64-encode bytes without blowing the call stack on large buffers. */
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -84,12 +95,76 @@ export function concatChunks(chunks: Float32Array[]): Float32Array {
 }
 
 // ---- spoken replies: provider voice audio (streamed PCM16 or one clip) played through Web Audio ----
+// A speech session queues sentences from the streaming text and synthesizes them one at a time,
+// scheduling each returned clip/chunk back-to-back on the same audio clock so playback never waits
+// for the whole reply. Starting/cancelling a session aborts in-flight synthesis in the main process.
+export interface SpeechOutcome {
+  ok: boolean;
+  error?: string;
+  cancelled?: boolean;
+}
+
+export interface SpeechSession {
+  /** Queue more text to speak after anything already queued. */
+  enqueue(text: string): void;
+  /** No more text will arrive. Resolves once everything queued has played, failed or was cancelled. */
+  finish(): Promise<SpeechOutcome>;
+  /** Stop right away: drop queued text, stop scheduled audio and abort in-flight synthesis. */
+  cancel(): void;
+  /** True while this is still the active, uncancelled speech session. */
+  isActive(): boolean;
+}
+
+interface SpeechState {
+  id: number;
+  queue: string[];
+  closed: boolean;
+  cancelled: boolean;
+  failed: string;
+  pumping: boolean;
+  pumpPromise: Promise<void> | null;
+  requestId: string;
+  requestSeq: number;
+  issued: string[];
+  sources: AudioBufferSourceNode[];
+  nextAt: number;
+  chunks: number;
+  finishPromise: Promise<SpeechOutcome> | null;
+}
+
 let speakCtx: AudioContext | null = null;
-let speakSources: AudioBufferSourceNode[] = [];
-let speakSeq = 0;
-let speakActive = false;
-let speakNextAt = 0;
-let speakChunks = 0;
+let activeSpeech: SpeechState | null = null;
+let speechIdSeq = 0;
+
+type SpeakingListener = (speaking: boolean) => void;
+const speakingListeners = new Set<SpeakingListener>();
+let lastSpeakingNotified = false;
+
+function notifySpeaking(): void {
+  const speaking = Boolean(activeSpeech && !activeSpeech.cancelled && !activeSpeech.failed);
+  if (speaking === lastSpeakingNotified) return;
+  lastSpeakingNotified = speaking;
+  for (const cb of Array.from(speakingListeners)) {
+    try {
+      cb(speaking);
+    } catch {
+      /* listener errors are not fatal */
+    }
+  }
+}
+
+/** Subscribe to whether a spoken reply is currently being synthesized/played. */
+export function onSpeakingChange(cb: SpeakingListener): () => void {
+  speakingListeners.add(cb);
+  try {
+    cb(Boolean(activeSpeech && !activeSpeech.cancelled && !activeSpeech.failed));
+  } catch {
+    /* ignore */
+  }
+  return () => {
+    speakingListeners.delete(cb);
+  };
+}
 
 function ensureSpeakCtx(): AudioContext | null {
   try {
@@ -106,21 +181,9 @@ function ensureSpeakCtx(): AudioContext | null {
   }
 }
 
-/** Stop any spoken reply right away. */
-export function stopSpeaking(): void {
-  speakSeq++;
-  speakActive = false;
-  speakNextAt = 0;
-  speakChunks = 0;
-  const list = speakSources;
-  speakSources = [];
-  for (const src of list) {
-    try {
-      src.stop();
-    } catch {
-      /* already stopped */
-    }
-  }
+/** Prepare the audio output from a click handler so the first spoken word is not delayed. */
+export function primeSpeech(): void {
+  ensureSpeakCtx();
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -130,9 +193,76 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-/** Queue one streamed PCM16 audio chunk for gap-free playback (phone-call style). */
-export function playSpeakChunk(audioBase64: string, sampleRate = 24000): void {
-  if (!speakActive || !audioBase64) return;
+function stopSessionSources(s: SpeechState): void {
+  const list = s.sources;
+  s.sources = [];
+  for (const src of list) {
+    try {
+      src.stop();
+    } catch {
+      /* already stopped */
+    }
+  }
+}
+
+function clearActiveSpeech(s: SpeechState, sendCancel: boolean): void {
+  s.cancelled = true;
+  s.closed = true;
+  s.queue = [];
+  s.requestId = '';
+  stopSessionSources(s);
+  if (activeSpeech === s) {
+    activeSpeech = null;
+    notifySpeaking();
+    if (sendCancel) {
+      try {
+        window.openSee.cancelSpeech();
+      } catch {
+        /* bridge unavailable */
+      }
+    }
+  }
+}
+
+function outcomeNow(s: SpeechState): SpeechOutcome | null {
+  if (s.cancelled) return { ok: true, cancelled: true };
+  if (s.failed) return { ok: false, error: s.failed };
+  return null;
+}
+
+function appendBuffer(s: SpeechState, ctx: AudioContext, buffer: AudioBuffer): void {
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  src.connect(ctx.destination);
+  const startAt = Math.max(ctx.currentTime + 0.03, s.nextAt);
+  src.start(startAt);
+  s.nextAt = startAt + buffer.duration;
+  s.sources.push(src);
+  src.onended = () => {
+    s.sources = s.sources.filter((x) => x !== src);
+  };
+}
+
+async function scheduleClip(s: SpeechState, audioBase64: string): Promise<void> {
+  const ctx = ensureSpeakCtx();
+  if (!ctx) throw new Error('Audio playback is not available here.');
+  const bytes = base64ToBytes(audioBase64);
+  const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const buffer = await ctx.decodeAudioData(copy);
+  if (s.cancelled || s.failed) return;
+  const ctxNow = ensureSpeakCtx();
+  if (!ctxNow) throw new Error('Audio playback is not available here.');
+  appendBuffer(s, ctxNow, buffer);
+}
+
+/**
+ * Queue one streamed PCM16 audio chunk of the active reply for gap-free playback
+ * (phone-call style). The optional requestId ignores chunks from an older/cancelled request.
+ */
+export function playSpeakChunk(audioBase64: string, sampleRate = 24000, requestId?: string): void {
+  const s = activeSpeech;
+  if (!s || s.cancelled || s.failed || !audioBase64) return;
+  if (requestId && !s.issued.includes(requestId)) return;
   try {
     const ctx = ensureSpeakCtx();
     if (!ctx) return;
@@ -144,77 +274,163 @@ export function playSpeakChunk(audioBase64: string, sampleRate = 24000): void {
     const buffer = ctx.createBuffer(1, count, rate);
     const ch = buffer.getChannelData(0);
     for (let i = 0; i < count; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(ctx.destination);
-    const now = ctx.currentTime;
-    if (speakNextAt < now + 0.03) speakNextAt = now + 0.03;
-    src.start(speakNextAt);
-    speakNextAt += buffer.duration;
-    speakChunks++;
-    speakSources.push(src);
-    src.onended = () => {
-      speakSources = speakSources.filter((s) => s !== src);
-    };
+    appendBuffer(s, ctx, buffer);
+    s.chunks++;
   } catch {
     /* playback is best effort */
   }
 }
 
-/**
- * Speak a reply aloud: ask the active provider for the audio. Chunks stream in through
- * playSpeakChunk while this promise is pending; otherwise the returned audio clip is played here.
- */
-export async function speakText(text: string): Promise<{ ok: boolean; error?: string }> {
-  const raw = String(text || '').trim();
-  if (!raw) return { ok: true };
-  stopSpeaking();
-  const seq = speakSeq;
-  speakActive = true;
-  try {
-    const res = await window.openSee.speakText(raw);
-    if (seq !== speakSeq) return { ok: true };
-    if (!res?.ok) {
-      speakActive = false;
-      return { ok: false, error: res?.error || 'Could not get a spoken reply.' };
+function failSession(s: SpeechState, error: string): void {
+  s.failed = error;
+  s.queue = [];
+  s.requestId = '';
+  stopSessionSources(s);
+  notifySpeaking();
+}
+
+function pumpSession(s: SpeechState): void {
+  if (s.pumping || s.cancelled || s.failed || !s.queue.length) return;
+  s.pumping = true;
+  s.pumpPromise = (async () => {
+    try {
+      while (!s.cancelled && !s.failed) {
+        const text = s.queue.shift();
+        if (!text) break;
+        const reqId = `sp-${s.id}-${++s.requestSeq}`;
+        s.requestId = reqId;
+        s.issued.push(reqId);
+        if (s.issued.length > 4) s.issued.shift();
+        const beforeChunks = s.chunks;
+        let res: { ok: boolean; audioBase64?: string; error?: string; cancelled?: boolean };
+        try {
+          res = await window.openSee.speakText(text, reqId);
+        } catch (e) {
+          res = { ok: false, error: (e as Error)?.message || 'Could not get a spoken reply.' };
+        }
+        if (s.cancelled) return;
+        if (s.requestId === reqId) s.requestId = '';
+        if (!res?.ok) {
+          if (res?.cancelled) {
+            // Another speech action cancelled synthesis in the main process.
+            clearActiveSpeech(s, false);
+            return;
+          }
+          failSession(s, res?.error || 'Could not get a spoken reply.');
+          return;
+        }
+        if (res.audioBase64 && s.chunks === beforeChunks) {
+          try {
+            await scheduleClip(s, res.audioBase64);
+          } catch (e) {
+            if (s.cancelled) return;
+            failSession(s, (e as Error)?.message || 'Could not play the spoken reply.');
+            return;
+          }
+        }
+      }
+    } finally {
+      s.pumping = false;
+      s.pumpPromise = null;
     }
-    if (res.audioBase64 && speakChunks === 0) {
-      const ctx = ensureSpeakCtx();
-      if (!ctx) return { ok: false, error: 'Audio playback is not available here.' };
-      const bytes = base64ToBytes(res.audioBase64);
-      const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      const buffer = await ctx.decodeAudioData(copy);
-      if (seq !== speakSeq) return { ok: true };
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.connect(ctx.destination);
-      src.start();
-      speakSources.push(src);
-      src.onended = () => {
-        speakSources = speakSources.filter((s) => s !== src);
-      };
-      // Wait until this clip has finished playing (unless stopped earlier).
-      await waitSpeechEnd(seq, buffer.duration * 1000 + 120);
-      return { ok: true };
-    }
-    // Streamed audio: wait until the queued chunks finish playing.
-    if (speakCtx && speakChunks > 0) {
-      const remainMs = Math.max(0, speakNextAt - speakCtx.currentTime) * 1000 + 120;
-      await waitSpeechEnd(seq, remainMs);
-    }
-    return { ok: true };
-  } catch (e) {
-    if (seq === speakSeq) speakActive = false;
-    return { ok: false, error: (e as Error)?.message || 'Could not play the spoken reply.' };
+  })();
+}
+
+async function waitPlaybackEnd(s: SpeechState): Promise<void> {
+  for (;;) {
+    if (s.cancelled || s.failed) return;
+    const ctx = speakCtx;
+    if (!ctx) return;
+    const remain = s.nextAt - ctx.currentTime;
+    if (remain <= 0.02) return;
+    const ms = Math.min(120, Math.max(15, Math.ceil(remain * 1000)));
+    await new Promise((r) => setTimeout(r, ms));
   }
 }
 
-/** Resolve when the current spoken reply has finished, or early when it is stopped/replaced. */
-async function waitSpeechEnd(seq: number, ms: number): Promise<void> {
-  const end = performance.now() + Math.max(0, ms);
-  while (performance.now() < end && seq === speakSeq) {
-    await new Promise((r) => setTimeout(r, 70));
-  }
+/** Start a fresh spoken-reply session, replacing any reply that is still speaking. */
+export function createSpeechSession(): SpeechSession {
+  if (activeSpeech) clearActiveSpeech(activeSpeech, true);
+  const s: SpeechState = {
+    id: ++speechIdSeq,
+    queue: [],
+    closed: false,
+    cancelled: false,
+    failed: '',
+    pumping: false,
+    pumpPromise: null,
+    requestId: '',
+    requestSeq: 0,
+    issued: [],
+    sources: [],
+    nextAt: 0,
+    chunks: 0,
+    finishPromise: null,
+  };
+  activeSpeech = s;
+  notifySpeaking();
+  return {
+    enqueue(text: string) {
+      if (s.cancelled || s.failed || s.closed) return;
+      const clean = String(text ?? '').trim();
+      if (!clean) return;
+      s.queue.push(clean);
+      pumpSession(s);
+    },
+    finish() {
+      if (s.finishPromise) return s.finishPromise;
+      s.closed = true;
+      s.finishPromise = (async (): Promise<SpeechOutcome> => {
+        // Let queued sentences synthesize; then wait until their audio has actually played.
+        if (s.pumpPromise) {
+          try {
+            await s.pumpPromise;
+          } catch {
+            /* pump errors are captured on the session */
+          }
+        }
+        const early = outcomeNow(s);
+        if (early) {
+          if (activeSpeech === s) {
+            activeSpeech = null;
+            notifySpeaking();
+          }
+          return early;
+        }
+        await waitPlaybackEnd(s);
+        const done = outcomeNow(s);
+        if (activeSpeech === s) {
+          activeSpeech = null;
+          notifySpeaking();
+        }
+        return done ?? { ok: true };
+      })();
+      return s.finishPromise;
+    },
+    cancel() {
+      clearActiveSpeech(s, true);
+    },
+    isActive() {
+      return activeSpeech === s && !s.cancelled && !s.failed;
+    },
+  };
+}
+
+/** Stop any spoken reply right away (also aborts in-flight synthesis). */
+export function stopSpeaking(): void {
+  if (activeSpeech) clearActiveSpeech(activeSpeech, true);
+}
+
+/**
+ * Speak one reply aloud through a fresh session. Kept for callers that only have one string;
+ * streaming replies use createSpeechSession so sentences can be queued as they arrive.
+ */
+export async function speakText(text: string): Promise<SpeechOutcome> {
+  const raw = String(text || '').trim();
+  if (!raw) return { ok: true };
+  const session = createSpeechSession();
+  session.enqueue(raw);
+  return session.finish();
 }
 
 /** Friendly message for a getUserMedia failure. */

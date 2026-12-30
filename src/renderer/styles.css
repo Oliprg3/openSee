@@ -18,6 +18,10 @@
   --accent: #262523;
   --accent-ink: #ffffff;
   --spark: #2d62ff;
+  --pink-1: #ffc7da;
+  --pink-2: #f59bbd;
+  --pink-ink: #3a1420;
+  --pink-soft: rgba(245, 155, 189, 0.16);
   --ok: #569d7b;
   --ok-soft: rgba(86, 157, 123, 0.12);
   --warn: #5e5515;
@@ -51,6 +55,10 @@ html[data-theme='dark'] {
   --accent: #ffffff;
   --accent-ink: #101010;
   --spark: #5a9af5;
+  --pink-1: #f7a9c6;
+  --pink-2: #e27ba5;
+  --pink-ink: #2a0f19;
+  --pink-soft: rgba(226, 123, 165, 0.14);
   --ok: #6fc49b;
   --ok-soft: rgba(111, 196, 155, 0.12);
   --warn: #efb24a;
@@ -138,6 +146,12 @@ input:focus, textarea:focus, select:focus { outline: none; }
   transition: color 0.3s ease, transform 0.3s ease;
 }
 .mascot svg { width: 100%; height: 100%; overflow: visible; display: block; }
+.mascot img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.cloudEye { transform-box: fill-box; transform-origin: center; animation: cloudBlink 4.8s ease-in-out infinite; }
+@keyframes cloudBlink {
+  0%, 40%, 46%, 88%, 94%, 100% { transform: scaleY(1); }
+  43%, 91% { transform: scaleY(0.08); }
+}
 .mascotEye { transform-origin: center; animation: mascotBlink 5.6s ease-in-out infinite; }
 .mascotBusy { animation: mascotBounce 1.1s ease-in-out infinite; color: var(--ink); }
 .mascotAsk { animation: mascotBounce 1.4s ease-in-out infinite; color: var(--warn); }
@@ -1262,10 +1276,11 @@ input:focus, textarea:focus, select:focus { outline: none; }
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 1.75px solid rgba(255, 255, 255, 0.95);
-  background: rgba(255, 255, 255, 0.06);
+  border: 2.25px solid #ff8fbd;
+  background: rgba(245, 155, 189, 0.22);
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.42),
+    0 0 14px rgba(255, 143, 189, 0.6),
     0 4px 14px rgba(0, 0, 0, 0.38),
     inset 0 0 0 1px rgba(0, 0, 0, 0.26);
   transform: scale(0.7);
@@ -1279,13 +1294,13 @@ input:focus, textarea:focus, select:focus { outline: none; }
   width: 50px;
   height: 50px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.07) 42%, transparent 70%);
+  background: radial-gradient(circle, rgba(255, 143, 189, 0.4) 0%, rgba(245, 155, 189, 0.16) 42%, transparent 70%);
   opacity: 0;
   transform: scale(0.7);
   transition: opacity 0.24s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .agentCursor.on .agentCursorHalo { opacity: 1; transform: scale(1); }
-.agentCursor.isTyping .agentCursorRing { transform: scale(0.9); border-color: rgba(255, 255, 255, 0.72); }
+.agentCursor.isTyping .agentCursorRing { transform: scale(0.9); border-color: #ffc7da; }
 .agentCursor.isTyping .agentCursorHalo { opacity: 0.65; transform: scale(0.82); }
 
 .agentRipple { position: absolute; left: 0; top: 0; width: 0; height: 0; }
@@ -1296,12 +1311,12 @@ input:focus, textarea:focus, select:focus { outline: none; }
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.95);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.34), 0 4px 14px rgba(0, 0, 0, 0.3);
+  border: 2px solid #ff8fbd;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.34), 0 0 10px rgba(255, 143, 189, 0.55), 0 4px 14px rgba(0, 0, 0, 0.3);
   animation: agentRipple 0.56s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 .agentRippleWave2 { animation-duration: 0.68s; animation-delay: 0.07s; }
-.agentRipple.isAlt .agentRippleWave { border-color: rgba(255, 236, 200, 0.95); }
+.agentRipple.isAlt .agentRippleWave { border-color: #ffc7da; }
 .agentRippleCore {
   position: absolute;
   left: -4px;
@@ -1309,8 +1324,8 @@ input:focus, textarea:focus, select:focus { outline: none; }
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.32), 0 2px 8px rgba(0, 0, 0, 0.34);
+  background: #ff8fbd;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.32), 0 0 10px rgba(255, 143, 189, 0.6), 0 2px 8px rgba(0, 0, 0, 0.34);
   animation: agentRippleCore 0.36s ease-out both;
 }
 @keyframes agentRipple {
@@ -2206,3 +2221,105 @@ html[data-theme='dark'] .select { background-image: url("data:image/svg+xml,%3Cs
   .inkHead, .inkChip, .inkBadge { animation: none; }
 }
 
+/* ==========================================================================
+   Minimal accent — neutral surfaces stay flat. One quiet pink gradient sits
+   only on primary buttons and live voice controls.
+   ========================================================================== */
+.orbBtn, .barSkin, .panelSkin {
+  background: var(--surface);
+}
+.orbBtn { border-color: var(--line-2); }
+.heroMascot, .aboutMascot, .brandTile {
+  background: var(--surface-3);
+  border-color: var(--line);
+}
+.newTaskBtn, .composerSend, .followUpSend, .btnAccent {
+  background: linear-gradient(135deg, var(--pink-1), var(--pink-2));
+  color: var(--pink-ink);
+  border-color: transparent;
+  box-shadow: var(--shadow-cta);
+}
+.newTaskBtn:hover, .composerSend:hover, .followUpSend:hover:not(:disabled), .btnAccent:hover {
+  background: linear-gradient(135deg, var(--pink-1), var(--pink-2));
+  color: var(--pink-ink);
+  filter: brightness(1.05);
+}
+.iconBtn.isOn {
+  background: linear-gradient(135deg, var(--pink-1), var(--pink-2));
+  color: var(--pink-ink);
+  border-color: transparent;
+}
+.iconBtn.isOn:hover {
+  background: linear-gradient(135deg, var(--pink-1), var(--pink-2));
+  color: var(--pink-ink);
+  border-color: transparent;
+}
+.liveBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 620;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s, color 0.16s, border-color 0.16s;
+}
+.liveBtn:hover { background: var(--soft); color: var(--ink); }
+.liveDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pink-2);
+  flex: none;
+}
+.liveBtn.on {
+  background: linear-gradient(135deg, var(--pink-1), var(--pink-2));
+  color: var(--pink-ink);
+  border-color: transparent;
+}
+.liveBtn.on:hover { color: var(--pink-ink); filter: brightness(1.05); }
+.liveBtn.on .liveDot { background: var(--pink-ink); animation: livePulse 1.2s ease-in-out infinite; }
+@keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.voiceBar.isLive {
+  border-color: color-mix(in srgb, var(--pink-2) 40%, var(--line));
+}
+.voiceBar.isLive .voiceGlyph {
+  background: linear-gradient(135deg, var(--pink-1), var(--pink-2));
+  color: var(--pink-ink);
+}
+.planFill { background: var(--accent); }
+.planItem.is-done .planCheck {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-ink);
+}
+.bubbleUser {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-sm);
+}
+.themeSide.on { background: var(--accent); color: var(--accent-ink); }
+.railItem.on {
+  background: var(--soft);
+}
+.navItem.on {
+  background: var(--soft);
+}
+.composerBox:focus-within {
+  border-color: var(--focus);
+  box-shadow: var(--shadow-md), var(--edge-hi), 0 0 0 3px var(--soft);
+}
+::selection { background: color-mix(in srgb, var(--ink) 22%, transparent); color: var(--ink); }
+html[data-route='settings'] body {
+  background: var(--bg);
+}
+.side {
+  background: var(--surface-2);
+}

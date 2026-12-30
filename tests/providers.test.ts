@@ -244,7 +244,7 @@ describe('openaiChat', () => {
     const headers = init!.headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer sk-or-test');
     expect(headers['HTTP-Referer']).toBe('https://opensee.local');
-    expect(headers['X-Title']).toBe('openSee');
+    expect(headers['X-Title']).toBe('OpenSee');
     const body = JSON.parse(String(init!.body));
     expect(body.model).toBe('test-model');
     expect(body.stream).toBe(true);

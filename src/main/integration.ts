@@ -1,6 +1,6 @@
 // Optional integration with the user's global OpenCode config (~/.config/opencode/opencode.json):
-// adds/removes an `opensee` MCP server entry so any OpenCode session on this machine can use openSee's
-// tools while the desktop app is running (the MCP server falls back to reading %APPDATA%\openSee\bridge.json).
+// adds/removes an `opensee` MCP server entry so any OpenCode session on this machine can use OpenSee's
+// tools while the desktop app is running (the MCP server falls back to reading %APPDATA%\OpenSee\bridge.json).
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IntegrationStatus } from '../shared/types';
@@ -57,10 +57,10 @@ export function integrationEntry(exe: string, mcpPath: string): Record<string, u
   };
 }
 
-/** The openSee agent definition used by the OpenCode engine (shared global config). */
+/** The OpenSee agent definition used by the OpenCode engine (shared global config). */
 export function opencodeAgentEntry(systemPrompt: string): Record<string, unknown> {
   return {
-    description: 'openSee desktop operator — sees the screen and controls mouse and keyboard.',
+    description: 'OpenSee desktop operator — sees the screen and controls mouse and keyboard.',
     mode: 'primary',
     system: systemPrompt,
     permissions: [
@@ -72,9 +72,9 @@ export function opencodeAgentEntry(systemPrompt: string): Record<string, unknown
 
 /**
  * OpenCode 2 runs one shared background service for the whole machine. That service reads project
- * config (including agents) from its own starting folder, not from openSee's workspace folder, so
+ * config (including agents) from its own starting folder, not from OpenSee's workspace folder, so
  * `opencode run --agent opensee` fails with “Agent not found” unless the agent is in the global
- * config. Merge the agent and the openSee MCP entry there, keeping all other settings intact.
+ * config. Merge the agent and the OpenSee MCP entry there, keeping all other settings intact.
  */
 export function ensureEngineConfig(
   configPath: string,

@@ -95,6 +95,81 @@ function parseSearch(s: string): FastAction | null {
 const FOLLOW_ON_COMMAND_RE =
   /;|\bthen\b|\band\s+(?:click|tap|press|type|open|launch|start|go\s+to|goto|visit|close|scroll|drag|move|select|copy|paste|cut|save|hit|refresh|reload|wait|finish|summari[sz]e|compare|explain|tell|show|give|list|choose|pick|find|analy[sz]e|read|review|report|recommend|rank|write|answer|translate|send|book|buy|order)\b/i;
 
+// Site scoped searches resolve straight to the site's own results page (no AI call).
+const SITE_SEARCH_BASES: Record<string, string> = {
+  youtube: 'https://www.youtube.com/results?search_query=',
+  amazon: 'https://www.amazon.com/s?k=',
+  wikipedia: 'https://en.wikipedia.org/w/index.php?search=',
+  wiki: 'https://en.wikipedia.org/w/index.php?search=',
+  github: 'https://github.com/search?q=',
+  reddit: 'https://www.reddit.com/search/?q=',
+  maps: 'https://www.google.com/maps/search/?api=1&query=',
+  'google maps': 'https://www.google.com/maps/search/?api=1&query=',
+};
+const SITE_NAMES = 'google\\s+maps|youtube|amazon|wikipedia|wiki|github|reddit|maps';
+const SITE_SEARCH_RE = new RegExp(`^(?:search\\s+(${SITE_NAMES})\\s+for|(${SITE_NAMES})\\s+search\\s+for)\\s+(.+)$`, 'i');
+const SEARCH_ON_SITE_RE = new RegExp(`^search\\s+for\\s+(.+?)\\s+on\\s+(${SITE_NAMES})$`, 'i');
+const MAPS_DIRECTIONS_RE = /^(?:directions?(?:\s+to)?|(?:google\s+)?maps?(?:\s+for|\s+of)?|map\s+of)\s+(.+)$/i;
+
+/** Map a site name to its search-results URL builder. */
+export function siteSearchBase(site: string): string | null {
+  return SITE_SEARCH_BASES[String(site ?? '').toLowerCase().replace(/\s+/g, ' ').trim()] || null;
+}
+
+/** Plan a site-scoped search ("search youtube for cats", "search for cats on amazon"), else null. */
+function parseSiteSearch(s: string): FastAction | null {
+  const a = SITE_SEARCH_RE.exec(s);
+  if (a) {
+    const base = siteSearchBase(a[1] || a[2]);
+    const q = cleanSearchQuery(a[3]);
+    return base && q ? { name: 'open', args: { target: `${base}${encodeURIComponent(q)}` } } : null;
+  }
+  const b = SEARCH_ON_SITE_RE.exec(s);
+  if (b) {
+    const base = siteSearchBase(b[2]);
+    const q = cleanSearchQuery(b[1]);
+    return base && q ? { name: 'open', args: { target: `${base}${encodeURIComponent(q)}` } } : null;
+  }
+  return null;
+}
+
+/** Plan map lookups / directions ("directions to Rome", "map of Paris"), else null. */
+function parseMaps(s: string): FastAction | null {
+  const m = MAPS_DIRECTIONS_RE.exec(s);
+  if (!m) return null;
+  const q = cleanSearchQuery(m[1]);
+  if (!q) return null;
+  return { name: 'open', args: { target: `${SITE_SEARCH_BASES.maps}${encodeURIComponent(q)}` } };
+}
+
+// Single-step clipboard / editing / browser shortcuts that need no screen reading.
+const SHORTCUT_KEYS: Array<[RegExp, string]> = [
+  [/^save(?:\s+(?:it|changes|the\s+(?:document|page)))?$/i, 'ctrl+s'],
+  [/^copy(?:\s+(?:this|that|it|the\s+selection|text))?$/i, 'ctrl+c'],
+  [/^paste(?:\s+(?:this|that|it|here|text))?$/i, 'ctrl+v'],
+  [/^cut(?:\s+(?:this|that|it|the\s+selection|text))?$/i, 'ctrl+x'],
+  [/^select\s+all(?:\s+text)?$/i, 'ctrl+a'],
+  [/^undo(?:\s+(?:that|this|it|the\s+last\s+change))?$/i, 'ctrl+z'],
+  [/^redo(?:\s+(?:that|this|it))?$/i, 'ctrl+y'],
+  [/^(?:refresh|reload)(?:\s+(?:the\s+)?(?:page|browser|screen))?$/i, 'f5'],
+  [/^(?:open\s+(?:a\s+)?)?new\s+tab$/i, 'ctrl+t'],
+  [/^close\s+(?:this\s+|the\s+|current\s+)?tab$/i, 'ctrl+w'],
+  [/^(?:next\s+window|switch\s+(?:window|app|application))$/i, 'alt+tab'],
+  [/^close\s+(?:this\s+|the\s+|current\s+)?window$/i, 'alt+f4'],
+  [/^(?:go\s+)?back$/i, 'alt+left'],
+  [/^(?:go\s+)?forward$/i, 'alt+right'],
+];
+
+function parseShortcut(s: string): FastAction | null {
+  for (const [re, combo] of SHORTCUT_KEYS) {
+    if (re.test(s)) return { name: 'key', args: { combo } };
+  }
+  return null;
+}
+
+const KEY_REPEAT_RE = /^(?:press|hit|tap)\s+(.+?)\s+(?:(\d+)\s+times|twice)$/i;
+
+/** Plan a single direct command (key press, typing, opening, searching, shortcut), else null. */
 function parseSegment(seg: string): FastAction | null {
   const s = seg.trim().replace(/[.!?]+$/g, '').trim();
   if (!s) return null;
@@ -102,9 +177,18 @@ function parseSegment(seg: string): FastAction | null {
   const email = parseEmail(s);
   if (email) return email;
 
+  // Site-scoped searches / maps must win over a generic web search ("search for X on youtube").
+  const siteSearch = parseSiteSearch(s);
+  if (siteSearch) return siteSearch;
+  const maps = parseMaps(s);
+  if (maps) return maps;
+
   // Web searches are deterministic: build the search URL locally instead of asking a model.
   const search = parseSearch(s);
   if (search) return search;
+
+  const shortcut = parseShortcut(s);
+  if (shortcut) return shortcut;
 
   const open = /^(?:open|launch|start|go to|goto|visit|browse to)\s+(.+)$/i.exec(s);
   if (open) {
@@ -122,6 +206,17 @@ function parseSegment(seg: string): FastAction | null {
     return { name: 'type', args: { text } };
   }
 
+  const repeated = KEY_REPEAT_RE.exec(s);
+  if (repeated) {
+    const combo = repeated[1].trim().replace(/^the\s+/i, '').replace(/\s+key$/i, '').trim();
+    const count = repeated[2] ? Number(repeated[2]) : 2;
+    if (!combo || !Number.isFinite(count) || count < 1) return null;
+    const parsed = parseKeyCombo(combo);
+    if (parsed.error || !parsed.vks.length) return null;
+    const n = Math.max(1, Math.min(25, Math.round(count)));
+    return n > 1 ? { name: 'key', args: { combo, repeat: n } } : { name: 'key', args: { combo } };
+  }
+
   const key = /^(?:press|hit|tap)\s+(.+)$/i.exec(s);
   if (key) {
     const combo = key[1].trim().replace(/^the\s+/i, '').replace(/\s+key$/i, '').trim();
@@ -131,7 +226,7 @@ function parseSegment(seg: string): FastAction | null {
     return { name: 'key', args: { combo } };
   }
 
-  const wait = /^wait(?:\s+(\d+)\s*(ms|s|sec|seconds?)?)?$/i.exec(s);
+  const wait = /^wait(?:\s+for)?(?:\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)?)?$/i.exec(s);
   if (wait) {
     const n = wait[1] ? Number(wait[1]) : 800;
     const unit = (wait[2] || 'ms').toLowerCase().startsWith('s') ? 1000 : 1;
@@ -149,8 +244,13 @@ export function planFastTask(task: string): FastAction[] | null {
   if (/[?]/.test(raw)) return null;
   // A search phrase can legitimately contain "and" or commas ("cheap flights, hotels and cars"),
   // so try the whole request as one search before splitting it into multiple actions.
-  if (/^(?:search\b|look\s+up\b|lookup\b|google\s)/i.test(raw) && !FOLLOW_ON_COMMAND_RE.test(raw)) {
-    const whole = parseSearch(raw.replace(/[.!]+$/g, '').trim());
+  if (/^(?:search\b|look\s+up\b|lookup\b|google\s|maps?\b|directions?\b)/i.test(raw) && !FOLLOW_ON_COMMAND_RE.test(raw)) {
+    const cleaned = raw.replace(/[.!]+$/g, '').trim();
+    const site = parseSiteSearch(cleaned);
+    if (site) return [site];
+    const maps = parseMaps(cleaned);
+    if (maps) return [maps];
+    const whole = parseSearch(cleaned);
     if (whole) return [whole];
   }
   const parts = raw
@@ -164,7 +264,6 @@ export function planFastTask(task: string): FastAction[] | null {
     if (!a) return null;
     actions.push(a);
   }
-  if (!actions.some((a) => a.name !== 'wait')) return null;
   return actions;
 }
 

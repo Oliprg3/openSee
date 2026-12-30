@@ -20,23 +20,27 @@ import {
   workspaceDir,
 } from './paths';
 import { Runner, selfProcessName, type OpenCodeEnv } from './runner';
+import { LiveService } from './live';
 import { store } from './store';
 import { OPENCODE_TOOL_PREFIX } from '../shared/tools';
 import { voiceHotkeyAccelerator } from '../shared/hotkeys';
 import { executeTool } from './tools';
+import { parseScreenChange, ScreenPerception } from './perception';
 import { TrayController } from './tray';
 import { WindowManager } from './windows';
 
 // Stable identity so %APPDATA%\openSee matches the MCP server's fallback bridge.json lookup.
-app.setName('openSee');
+// OPENSEE_USER_DATA allows isolated profiles (automated smoke tests / side-by-side dev builds).
+app.setName('OpenSee');
 try {
-  app.setPath('userData', path.join(app.getPath('appData'), 'openSee'));
+  app.setPath('userData', process.env.OPENSEE_USER_DATA?.trim() || path.join(app.getPath('appData'), 'openSee'));
 } catch {
   /* ignore */
 }
 
 let windows: WindowManager | null = null;
 let runner: Runner | null = null;
+let live: LiveService | null = null;
 let helper: HelperClient | null = null;
 let bridge: Bridge | null = null;
 let tray: TrayController | null = null;
@@ -48,6 +52,27 @@ let prevRunId = '';
 let prevRunStatus: RunStatus = 'idle';
 let pendingShow = false;
 let voiceHotkeyAccel = '';
+// Background perception: the helper's thumbnail monitor runs only while a task is active.
+const perception = new ScreenPerception();
+let watchRequested = false;
+
+/** Start/stop the helper's background screen-change monitor with the active run. */
+function syncScreenWatch(active: boolean): void {
+  if (!helper || active === watchRequested) return;
+  watchRequested = active;
+  const client = helper as HelperClient;
+  try {
+    if (active && typeof client.watchStart === 'function') {
+      void client.watchStart().catch(() => {
+        watchRequested = false;
+      });
+    } else if (!active && typeof client.watchStop === 'function') {
+      void client.watchStop().catch(() => undefined);
+    }
+  } catch {
+    /* monitor is best effort */
+  }
+}
 
 function activeProviderReady(): boolean {
   const s = store.settings;
@@ -138,6 +163,8 @@ async function restoreFocus(): Promise<void> {
 
 function onRunnerChanged(): void {
   const r = runner!.run;
+  live?.onRunnerChanged(r);
+  syncScreenWatch(runner!.isActive());
   pushState();
   if (trayTimer) clearTimeout(trayTimer);
   trayTimer = setTimeout(() => {
@@ -176,7 +203,7 @@ function onRunnerChanged(): void {
 
 // Instance guard record lives next to bridge.json. Before asking for the single-instance
 // lock, kill an old owner that is stuck, so a new click opens the app instead of quitting.
-const instanceGuard = new InstanceGuard(path.join(app.getPath('appData'), 'openSee', 'instance.json'), process.execPath);
+const instanceGuard = new InstanceGuard(path.join(app.getPath('userData'), 'instance.json'), process.execPath);
 try {
   instanceGuard.clearStuckOwner();
 } catch {
@@ -215,7 +242,7 @@ if (!gotLock) {
     bridge = new Bridge(userDataFile('bridge.json'), async (name, args) => {
       if (!runner || !runner.isActive()) {
         return {
-          text: 'openSee is not running a task right now (it may have finished or been stopped). Stop calling tools.',
+          text: 'OpenSee is not running a task right now (it may have finished or been stopped). Stop calling tools.',
           isError: true,
         };
       }
@@ -265,6 +292,7 @@ if (!gotLock) {
       }),
     });
 
+    live = new LiveService({ store, runner });
     opencodeStatus = new OpencodeStatusService(
       () => {
         pushState();
@@ -282,6 +310,9 @@ if (!gotLock) {
         }
       } else if (ev.event === 'cursor') {
         windows?.handleCursorEvent(ev as unknown as Record<string, unknown>);
+      } else if (ev.event === 'screenChange') {
+        const change = parseScreenChange(ev);
+        if (change) perception.noteChange(change);
       }
     };
 
@@ -328,6 +359,7 @@ if (!gotLock) {
     registerIpc({
       store,
       runner,
+      live,
       windows,
       getState,
       pushState,
@@ -392,6 +424,11 @@ if (!gotLock) {
       }
       try {
         tray?.destroy();
+      } catch {
+        /* ignore */
+      }
+      try {
+        live?.stop();
       } catch {
         /* ignore */
       }

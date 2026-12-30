@@ -13,6 +13,8 @@ export interface VoiceProvider {
   preset?: string;
   /** Currently selected chat model (used to pick a Gemini model when suitable). */
   model?: string;
+  /** Models the provider listed, used to pick the best available voice models. */
+  models?: string[];
 }
 
 const TRANSCRIBE_PROMPT =
@@ -118,6 +120,38 @@ function errorText(e: unknown): string {
   return err?.message || String(e);
 }
 
+/**
+ * Combine a per-request timeout with an external abort signal (user interruption). `done()` must
+ * be called once the response has been fully read so the timer/listener do not linger.
+ */
+function linkedSignal(timeoutMs: number, external?: AbortSignal): { signal: AbortSignal; done: () => void } {
+  if (!external) return { signal: AbortSignal.timeout(timeoutMs), done: () => undefined };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => {
+    try {
+      ctrl.abort();
+    } catch {
+      /* already aborted */
+    }
+  }, timeoutMs);
+  const onAbort = () => {
+    try {
+      ctrl.abort();
+    } catch {
+      /* already aborted */
+    }
+  };
+  if (external.aborted) onAbort();
+  else external.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: ctrl.signal,
+    done: () => {
+      clearTimeout(timer);
+      external.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
 async function geminiTranscribe(p: VoiceProvider, audioBase64: string, mime: string): Promise<string> {
   const base = geminiApiBase(p.baseUrl);
   const models = geminiModels(p.model);
@@ -184,7 +218,7 @@ async function openaiTranscribe(p: VoiceProvider, audioBase64: string, mime: str
   if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
   if (/openrouter\.ai/i.test(p.baseUrl)) {
     headers['HTTP-Referer'] = 'https://opensee.local';
-    headers['X-Title'] = 'openSee';
+    headers['X-Title'] = 'OpenSee';
   }
   let lastError: Error | null = null;
   for (const model of models) {
@@ -237,10 +271,26 @@ function isLocalUrl(baseUrl: string): boolean {
   return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(baseUrl || '');
 }
 
+/** Chat-only providers whose API has no speech endpoint (Anthropic, DeepSeek). */
+function isChatOnly(p: VoiceProvider): boolean {
+  if (p.kind === 'anthropic') return true;
+  return p.preset === 'deepseek' || /api\.deepseek\.com/i.test(p.baseUrl || '');
+}
+
 function canTranscribe(p: VoiceProvider): boolean {
-  if (!p.baseUrl || p.kind === 'anthropic') return false;
+  if (!p.baseUrl || isChatOnly(p)) return false;
   if (isGeminiProvider(p)) return Boolean(p.apiKey);
   return Boolean(p.apiKey) || isLocalUrl(p.baseUrl);
+}
+
+/** Clear message when no connected provider can handle speech. */
+function noVoiceProviderError(providers: VoiceProvider[], job: string): string {
+  const keyed = (providers || []).filter((p) => p.apiKey || isLocalUrl(p.baseUrl || ''));
+  if (!keyed.length) {
+    return 'Connect an API key first. Open Settings → Models & Providers to add a provider and key.';
+  }
+  const names = Array.from(new Set(keyed.map((p) => p.label))).join(', ');
+  return `${names} cannot ${job}. Add a Google Gemini or OpenAI-compatible speech provider (OpenAI, Groq) in Settings → Models & Providers.`;
 }
 
 /**
@@ -255,11 +305,7 @@ export async function transcribeWithProviders(
   if (!audioBase64) return { ok: false, error: 'No audio was captured. Try again.' };
   const usable = (providers || []).filter(canTranscribe);
   if (!usable.length) {
-    return {
-      ok: false,
-      error:
-        'Voice needs a provider that can transcribe audio. Add OpenAI, an OpenAI-compatible endpoint, or Google Gemini in Settings → Models & Providers.',
-    };
+    return { ok: false, error: noVoiceProviderError(providers, 'transcribe audio for voice') };
   }
   let lastError = '';
   for (const p of usable) {
@@ -283,9 +329,36 @@ export async function transcribeWithProviders(
 
 // ---------------- spoken replies (Gemini TTS) ----------------
 
-const TTS_MODELS = ['gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'];
+const TTS_MODELS = ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts'];
 // Warm, natural conversational voice from Gemini's prebuilt voice set.
 const TTS_VOICE = 'Kore';
+
+/**
+ * Gemini TTS models to try, newest and fastest first. Models the provider listed are preferred,
+ * so newer TTS models (which stream faster) are used before older preview ones.
+ */
+export function ttsModelsFor(p: { models?: string[]; model?: string }): string[] {
+  const score = (m: string): number => {
+    if (/3\.[0-9].*tts/i.test(m) || /tts.*3\.[0-9]/i.test(m)) return 0;
+    if (/2\.5-flash.*tts/i.test(m)) return 1;
+    if (/2\.5-pro.*tts/i.test(m)) return 2;
+    return 3;
+  };
+  const listed = (p.models || []).filter((m) => /tts/i.test(m) && /gemini/i.test(m));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (m: string) => {
+    const id = m.trim().replace(/^models\//, '');
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  };
+  if (p.model && /tts/i.test(p.model)) push(p.model);
+  [...listed].sort((a, b) => score(a) - score(b)).forEach(push);
+  TTS_MODELS.forEach(push);
+  return out.sort((a, b) => score(a) - score(b));
+}
 
 function pcmToWav(pcm: Buffer, sampleRate: number): Buffer {
   const header = Buffer.alloc(44);
@@ -322,11 +395,14 @@ function ttsError(label: string, status: number, body: string): string {
   return `${label} could not make a spoken reply (HTTP ${status}${detail ? `: ${detail}` : ''}).`;
 }
 
-async function geminiSpeak(p: VoiceProvider, text: string): Promise<string> {
+async function geminiSpeak(p: VoiceProvider, text: string, signal?: AbortSignal): Promise<string> {
   const base = geminiApiBase(p.baseUrl);
+  const models = ttsModelsFor(p);
   let lastError: Error | null = null;
-  for (const model of TTS_MODELS) {
+  for (const model of models) {
+    if (signal?.aborted) throw new Error('Speech cancelled.');
     const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(p.apiKey)}`;
+    const bound = linkedSignal(20000, signal);
     let res: Response;
     try {
       res = await fetch(url, {
@@ -339,37 +415,45 @@ async function geminiSpeak(p: VoiceProvider, text: string): Promise<string> {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: TTS_VOICE } } },
           },
         }),
-        signal: AbortSignal.timeout(60000),
+        signal: bound.signal,
       });
     } catch (e) {
+      bound.done();
+      if (signal?.aborted) throw new Error('Speech cancelled.');
       throw new Error(`Could not reach ${p.label} to speak the reply (${errorText(e)}). Check your connection.`);
     }
-    if (!res.ok) {
-      let body = '';
-      try {
-        body = await res.text();
-      } catch {
-        /* ignore */
-      }
-      const msg = ttsError(p.label, res.status, body);
-      if ((res.status === 404 || res.status === 400) && model !== TTS_MODELS[TTS_MODELS.length - 1]) {
-        lastError = new Error(msg);
-        continue;
-      }
-      throw new Error(msg);
-    }
-    let j: any = null;
     try {
-      j = await res.json();
-    } catch {
-      throw new Error(`${p.label} returned an unreadable voice response.`);
+      if (!res.ok) {
+        let body = '';
+        try {
+          body = await res.text();
+        } catch {
+          /* ignore */
+        }
+        if (signal?.aborted) throw new Error('Speech cancelled.');
+        const msg = ttsError(p.label, res.status, body);
+        if (model !== models[models.length - 1]) {
+          lastError = new Error(msg);
+          continue;
+        }
+        throw new Error(msg);
+      }
+      let j: any = null;
+      try {
+        j = await res.json();
+      } catch {
+        if (signal?.aborted) throw new Error('Speech cancelled.');
+        throw new Error(`${p.label} returned an unreadable voice response.`);
+      }
+      const audio = extractInlineAudio(j);
+      if (!audio) {
+        const block = j?.promptFeedback?.blockReason;
+        throw new Error(block ? `${p.label} declined to speak that reply (${block}).` : `${p.label} returned no audio.`);
+      }
+      return pcmToWav(Buffer.from(audio.data, 'base64'), audio.sampleRate).toString('base64');
+    } finally {
+      bound.done();
     }
-    const audio = extractInlineAudio(j);
-    if (!audio) {
-      const block = j?.promptFeedback?.blockReason;
-      throw new Error(block ? `${p.label} declined to speak that reply (${block}).` : `${p.label} returned no audio.`);
-    }
-    return pcmToWav(Buffer.from(audio.data, 'base64'), audio.sampleRate).toString('base64');
   }
   throw lastError || new Error(`${p.label} could not speak the reply.`);
 }
@@ -399,10 +483,14 @@ async function geminiSpeakStream(
   p: VoiceProvider,
   text: string,
   onChunk: (audioBase64: string, sampleRate: number) => void,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const base = geminiApiBase(p.baseUrl);
-  for (const model of TTS_MODELS) {
+  const models = ttsModelsFor(p);
+  for (const model of models) {
+    if (signal?.aborted) return false;
     const url = `${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(p.apiKey)}`;
+    const bound = linkedSignal(12000, signal);
     let res: Response;
     try {
       res = await fetch(url, {
@@ -415,15 +503,23 @@ async function geminiSpeakStream(
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: TTS_VOICE } } },
           },
         }),
-        signal: AbortSignal.timeout(60000),
+        signal: bound.signal,
       });
     } catch {
-      return false;
+      bound.done();
+      if (signal?.aborted) return false;
+      continue;
     }
     if (!res.ok || !res.body) {
-      // Stream endpoint not available for this model/key: let the caller fall back to the full call.
-      if (res.status === 404 || res.status === 400) continue;
-      return false;
+      // Model missing, rate-limited or stream unsupported: try the next TTS model right away.
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      bound.done();
+      if (signal?.aborted) return false;
+      continue;
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -450,13 +546,25 @@ async function geminiSpeakStream(
           const audio = extractInlineAudio(j);
           if (audio) {
             sent++;
-            onChunk(audio.data, audio.sampleRate);
+            try {
+              onChunk(audio.data, audio.sampleRate);
+            } catch {
+              /* receiver closed */
+            }
           }
         }
       }
     } catch {
-      /* mid-stream failure: keep what was already spoken; caller may fall back if nothing played */
+      /* mid-stream failure/abort: keep what was already spoken; caller may fall back if nothing played */
+    } finally {
+      bound.done();
+      try {
+        reader.releaseLock();
+      } catch {
+        /* ignore */
+      }
     }
+    if (signal?.aborted) return sent > 0;
     if (sent > 0) return true;
   }
   return false;
@@ -467,62 +575,76 @@ function canSpeak(p: VoiceProvider): boolean {
 }
 
 /** Speak a reply with an OpenAI-compatible /audio/speech endpoint (OpenAI TTS or similar). */
-async function openaiSpeak(p: VoiceProvider, text: string): Promise<{ audioBase64: string; mime: string }> {
+async function openaiSpeak(
+  p: VoiceProvider,
+  text: string,
+  signal?: AbortSignal,
+): Promise<{ audioBase64: string; mime: string }> {
   const base = (p.baseUrl || '').trim().replace(/\/+$/, '');
   const url = `${base}/audio/speech`;
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'audio/*, application/json' };
   if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
   if (/openrouter\.ai/i.test(p.baseUrl)) {
     headers['HTTP-Referer'] = 'https://opensee.local';
-    headers['X-Title'] = 'openSee';
+    headers['X-Title'] = 'OpenSee';
   }
   const models = speechModelsFor(p);
   let lastError: Error | null = null;
   for (const { model, voice } of models) {
+    if (signal?.aborted) throw new Error('Speech cancelled.');
+    const bound = linkedSignal(25000, signal);
     let res: Response;
     try {
       res = await fetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify({ model, input: text, voice, response_format: 'wav' }),
-        signal: AbortSignal.timeout(60000),
+        signal: bound.signal,
       });
     } catch (e) {
+      bound.done();
+      if (signal?.aborted) throw new Error('Speech cancelled.');
       throw new Error(`Could not reach ${p.label} to speak the reply (${errorText(e)}). Check your connection.`);
     }
-    if (!res.ok) {
-      let body = '';
-      try {
-        body = await res.text();
-      } catch {
-        /* ignore */
+    try {
+      if (!res.ok) {
+        let body = '';
+        try {
+          body = await res.text();
+        } catch {
+          /* ignore */
+        }
+        if (signal?.aborted) throw new Error('Speech cancelled.');
+        const msg = ttsError(p.label, res.status, body);
+        if ((res.status === 400 || res.status === 404) && model !== models[models.length - 1].model) {
+          lastError = new Error(msg);
+          continue;
+        }
+        throw new Error(msg);
       }
-      const msg = ttsError(p.label, res.status, body);
-      if ((res.status === 400 || res.status === 404) && model !== models[models.length - 1].model) {
-        lastError = new Error(msg);
+      const ctype = (res.headers.get('content-type') || '').toLowerCase();
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (signal?.aborted) throw new Error('Speech cancelled.');
+      if (ctype.includes('application/json')) {
+        let detail = '';
+        try {
+          const j = JSON.parse(buf.toString('utf8'));
+          const m = j?.error?.message ?? j?.message ?? j?.error;
+          if (typeof m === 'string') detail = m.trim().slice(0, 200);
+        } catch {
+          /* ignore */
+        }
+        throw new Error(`${p.label} could not make a spoken reply${detail ? `: ${detail}` : '.'}`);
+      }
+      if (!buf.length) {
+        lastError = new Error(`${p.label} returned no audio.`);
         continue;
       }
-      throw new Error(msg);
+      const mime = ctype.startsWith('audio/') ? ctype.split(';')[0].trim() : 'audio/wav';
+      return { audioBase64: buf.toString('base64'), mime };
+    } finally {
+      bound.done();
     }
-    const ctype = (res.headers.get('content-type') || '').toLowerCase();
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (ctype.includes('application/json')) {
-      let detail = '';
-      try {
-        const j = JSON.parse(buf.toString('utf8'));
-        const m = j?.error?.message ?? j?.message ?? j?.error;
-        if (typeof m === 'string') detail = m.trim().slice(0, 200);
-      } catch {
-        /* ignore */
-      }
-      throw new Error(`${p.label} could not make a spoken reply${detail ? `: ${detail}` : '.'}`);
-    }
-    if (!buf.length) {
-      lastError = new Error(`${p.label} returned no audio.`);
-      continue;
-    }
-    const mime = ctype.startsWith('audio/') ? ctype.split(';')[0].trim() : 'audio/wav';
-    return { audioBase64: buf.toString('base64'), mime };
   }
   throw lastError || new Error(`${p.label} could not speak the reply.`);
 }
@@ -535,7 +657,10 @@ export async function speakWithProviders(
   providers: VoiceProvider[],
   text: string,
   onChunk?: (audioBase64: string, sampleRate: number) => void,
+  signal?: AbortSignal,
 ): Promise<SpeakResult> {
+  const cancelled = (): SpeakResult => ({ ok: false, error: 'Speech cancelled.', cancelled: true });
+  if (signal?.aborted) return cancelled();
   const clean = String(text || '')
     .replace(/```[\s\S]*?```/g, ' code block ')
     .replace(/[`*_#>|]+/g, ' ')
@@ -545,17 +670,15 @@ export async function speakWithProviders(
   const short = clean.length > 700 ? clean.slice(0, 697) + '…' : clean;
   const usable = (providers || []).filter(canSpeak);
   if (!usable.length) {
-    return {
-      ok: false,
-      error:
-        'Spoken replies need a provider with voice. Add OpenAI, an OpenAI-compatible endpoint, or Google Gemini in Settings → Models & Providers.',
-    };
+    return { ok: false, error: noVoiceProviderError(providers, 'make spoken replies') };
   }
   let lastError = '';
   for (const p of usable) {
+    if (signal?.aborted) return cancelled();
     try {
       if (!isGeminiProvider(p)) {
-        const spoken = await openaiSpeak(p, short);
+        const spoken = await openaiSpeak(p, short, signal);
+        if (signal?.aborted) return cancelled();
         if (spoken.audioBase64) {
           return { ok: true, audioBase64: spoken.audioBase64, mime: spoken.mime, provider: p.label };
         }
@@ -564,32 +687,46 @@ export async function speakWithProviders(
       }
       if (onChunk) {
         try {
-          const streamed = await geminiSpeakStream(p, short, onChunk);
+          const streamed = await geminiSpeakStream(p, short, onChunk, signal);
+          if (signal?.aborted) return cancelled();
           if (streamed) return { ok: true, streamed: true, provider: p.label };
         } catch {
+          if (signal?.aborted) return cancelled();
           /* fall back to the full clip below */
         }
       }
-      const audioBase64 = await geminiSpeak(p, short);
+      if (signal?.aborted) return cancelled();
+      const audioBase64 = await geminiSpeak(p, short, signal);
+      if (signal?.aborted) return cancelled();
       if (audioBase64) return { ok: true, audioBase64, mime: 'audio/wav', provider: p.label };
       lastError = 'The voice reply was empty.';
     } catch (e) {
+      if (signal?.aborted) return cancelled();
       lastError = errorText(e);
     }
   }
+  if (signal?.aborted) return cancelled();
   return { ok: false, error: lastError || 'Could not speak the reply.' };
 }
 
-/** Order providers for voice: active provider first, then Gemini, then other compatible ones. */
+/**
+ * Order providers for voice: last working provider first, then Gemini (streaming TTS and fast
+ * native audio), then OpenAI, then the active provider, then other compatible ones. Chat
+ * providers that do not carry voice endpoints therefore never add latency ahead of a working
+ * voice provider.
+ */
 export function orderVoiceProviders(
   activeId: string,
   providers: Array<Omit<VoiceProvider, 'apiKey' | 'model'> & { apiKey?: string; model?: string }>,
+  preferredId?: string,
 ): VoiceProvider[] {
   const list = providers.map((p) => ({ ...p, apiKey: p.apiKey || '', model: p.model || '' }));
   const rank = (p: VoiceProvider): number => {
-    if (p.id === activeId) return 0;
+    if (preferredId && p.id === preferredId) return 0;
     if (isGeminiProvider(p)) return 1;
-    return 2;
+    if (isOpenAiProvider(p)) return 2;
+    if (p.id === activeId) return 3;
+    return 4;
   };
   return list
     .map((p, i) => ({ p, i }))

@@ -14,6 +14,7 @@ import { listModels } from './providers';
 import { pickPreferredModel } from '../shared/providers';
 import type { Runner } from './runner';
 import type { Store } from './store';
+import type { LiveService } from './live';
 import { errorMessage } from './tool-run';
 import { orderVoiceProviders, speakWithProviders, transcribeWithProviders, type VoiceProvider } from './voice';
 import type { WindowManager } from './windows';
@@ -21,6 +22,7 @@ import type { WindowManager } from './windows';
 export interface AppContext {
   store: Store;
   runner: Runner;
+  live: LiveService;
   windows: WindowManager;
   getState(): AppState;
   pushState(): void;
@@ -40,7 +42,9 @@ function providerKey(store: Store, input: { id?: string; apiKey?: string }): str
 }
 
 export function registerIpc(ctx: AppContext): void {
-  const { store, runner, windows } = ctx;
+  const { store, runner, live, windows } = ctx;
+  // Remember which provider last worked for voice so each turn skips dead endpoints.
+  let voicePreferredId = '';
 
   // ---------------- app state ----------------
   ipcMain.handle('app:state', () => ctx.getState());
@@ -93,44 +97,113 @@ export function registerIpc(ctx: AppContext): void {
               : store
                   .getModels(p.id)
                   .find((m) => /gemini/i.test(m) && !/image|tts|audio|live|embed|robotics|computer-use/i.test(m)) || '',
+          models: store.getModels(p.id),
         }));
-        const ordered = orderVoiceProviders(s.providerId, providers);
+        const ordered = orderVoiceProviders(s.providerId, providers, voicePreferredId || undefined);
         const mime = typeof payload?.mime === 'string' && payload.mime ? payload.mime : 'audio/wav';
-        return await transcribeWithProviders(ordered, audioBase64, mime);
+        const result = await transcribeWithProviders(ordered, audioBase64, mime);
+        if (result.ok && result.provider) {
+          const hit = ordered.find((p) => p.label === result.provider);
+          if (hit) voicePreferredId = hit.id;
+        }
+        return result;
       } catch (e) {
         return { ok: false, error: errorMessage(e) };
       }
     },
   );
 
-  ipcMain.handle('voice:speak', async (_e, text: unknown): Promise<SpeakResult> => {
+  // ---------------- live voice (realtime speech-to-speech) ----------------
+  ipcMain.handle('live:start', async (e, mode: unknown) => {
     try {
-      const s = store.settings;
-      const providers: VoiceProvider[] = store.providers.map((p) => ({
-        id: p.id,
-        label: p.label,
-        kind: p.kind,
-        baseUrl: p.baseUrl,
-        preset: p.preset,
-        apiKey: store.getApiKey(p.id),
-        model:
-          p.id === s.providerId
-            ? s.model
-            : store.getModels(p.id).find((m) => /gemini/i.test(m) && !/image|tts|audio|live|embed|robotics|computer-use/i.test(m)) || '',
-      }));
-      const ordered = orderVoiceProviders(s.providerId, providers);
-      const sender = _e.sender;
-      const onChunk = (audioBase64: string, sampleRate: number) => {
-        try {
-          if (!sender.isDestroyed()) sender.send('voice:speak-chunk', { audioBase64, sampleRate });
-        } catch {
-          /* window closed mid-reply */
-        }
-      };
-      return await speakWithProviders(ordered, typeof text === 'string' ? text : '', onChunk);
-    } catch (e) {
-      return { ok: false, error: errorMessage(e) };
+      const m = mode === 'act' || mode === 'dry' || mode === 'guide' ? mode : store.settings.defaultMode;
+      return await live.start(e.sender, m);
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
     }
+  });
+  ipcMain.on('live:audio', (_e, audioBase64: unknown) => {
+    if (typeof audioBase64 === 'string' && audioBase64) live.audio(audioBase64);
+  });
+  ipcMain.on('live:stop', () => {
+    live.stop();
+  });
+
+  // Spoken replies are serialized: one synthesis at a time, and cancelling aborts the active
+  // request so queued/streamed chunks from an interrupted reply never reach the renderer.
+  let speechGen = 0;
+  let speechAbort: AbortController | null = null;
+  let speechChain: Promise<void> = Promise.resolve();
+  ipcMain.on('voice:speak-cancel', () => {
+    speechGen++;
+    const ctrl = speechAbort;
+    speechAbort = null;
+    try {
+      ctrl?.abort();
+    } catch {
+      /* already aborted */
+    }
+  });
+
+  ipcMain.handle('voice:speak', (_e, text: unknown, requestId?: unknown): Promise<SpeakResult> => {
+    const sender = _e.sender;
+    const reqId = typeof requestId === 'string' && requestId ? requestId : undefined;
+    const myGen = speechGen;
+    const cancelled = (): SpeakResult => ({ ok: false, error: 'Speech cancelled.', cancelled: true });
+    const run = async (): Promise<SpeakResult> => {
+      if (myGen !== speechGen) return cancelled();
+      const controller = new AbortController();
+      speechAbort = controller;
+      try {
+        const s = store.settings;
+        const providers: VoiceProvider[] = store.providers.map((p) => ({
+          id: p.id,
+          label: p.label,
+          kind: p.kind,
+          baseUrl: p.baseUrl,
+          preset: p.preset,
+          apiKey: store.getApiKey(p.id),
+          model:
+            p.id === s.providerId
+              ? s.model
+              : store.getModels(p.id).find((m) => /gemini/i.test(m) && !/image|tts|audio|live|embed|robotics|computer-use/i.test(m)) || '',
+          models: store.getModels(p.id),
+        }));
+        const ordered = orderVoiceProviders(s.providerId, providers, voicePreferredId || undefined);
+        const onChunk = (audioBase64: string, sampleRate: number) => {
+          if (myGen !== speechGen || controller.signal.aborted) return;
+          try {
+            if (!sender.isDestroyed()) {
+              sender.send('voice:speak-chunk', {
+                audioBase64,
+                sampleRate,
+                ...(reqId ? { requestId: reqId } : {}),
+              });
+            }
+          } catch {
+            /* window closed mid-reply */
+          }
+        };
+        const result = await speakWithProviders(ordered, typeof text === 'string' ? text : '', onChunk, controller.signal);
+        if (myGen !== speechGen || controller.signal.aborted) return cancelled();
+        if (result.ok && result.provider) {
+          const hit = ordered.find((p) => p.label === result.provider);
+          if (hit) voicePreferredId = hit.id;
+        }
+        return result;
+      } catch (e) {
+        if (myGen !== speechGen || controller.signal.aborted) return cancelled();
+        return { ok: false, error: errorMessage(e) };
+      } finally {
+        if (speechAbort === controller) speechAbort = null;
+      }
+    };
+    const p = speechChain.then(run, run);
+    speechChain = p.then(
+      () => undefined,
+      () => undefined,
+    );
+    return p;
   });
 
   // Close openSee completely (header power button, tray quit, Ctrl+Shift+Q).

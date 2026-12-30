@@ -138,7 +138,7 @@ export function ModelsSection({ app, patch, notify, go }: SectionProps) {
           </span>
           <div className="providerEmptyTitle">No providers connected yet</div>
           <div className="providerEmptyText">
-            Add OpenRouter for one key and hundreds of models, use your own OpenAI or Anthropic key, or point openSee
+            Add OpenRouter for one key and hundreds of models, use your own OpenAI or Anthropic key, or point OpenSee
             at a local Ollama / LM Studio server. You can also just use the OpenCode engine with free models.
           </div>
           <button type="button" className="btn btnAccent" onClick={() => setForm({ key: `new-${Date.now()}` })}>

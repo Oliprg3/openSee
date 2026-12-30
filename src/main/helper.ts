@@ -1,6 +1,7 @@
 // Client for the C# desktop helper (resources/bin/openSee.Desktop.exe). Newline-delimited JSON over stdio.
 // No Electron imports: tests can substitute a fake HelperLike.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ScreenWatchState } from './perception';
 import type {
   ForegroundInfo,
   HelperInfo,
@@ -53,6 +54,10 @@ export interface HelperLike {
   type(args: { text: string; clear?: boolean; submit?: boolean; paste?: boolean }): Promise<unknown>;
   key(args: { vks: number[]; repeat?: number; gapMs?: number }): Promise<unknown>;
   draw(args: { shapes: unknown[] }): Promise<unknown>;
+  /** Background screen-change monitor (optional for fakes): thumbnail sampling with no screenshots. */
+  watchStart?(opts?: { intervalMs?: number; cols?: number; rows?: number; threshold?: number }): Promise<{ running?: boolean }>;
+  watchStop?(): Promise<{ running?: boolean }>;
+  watchState?(): Promise<ScreenWatchState>;
   open(args: { target: string }): Promise<unknown>;
   dispose(): void;
 }
@@ -251,6 +256,24 @@ export class HelperClient implements HelperLike {
   }
   open(args: { target: string }): Promise<unknown> {
     return this.call('open', args, 10000);
+  }
+  watchStart(opts: { intervalMs?: number; cols?: number; rows?: number; threshold?: number } = {}): Promise<{ running?: boolean }> {
+    return this.call(
+      'watchStart',
+      {
+        intervalMs: opts.intervalMs ?? 150,
+        cols: opts.cols ?? 80,
+        rows: opts.rows ?? 45,
+        threshold: opts.threshold ?? 1,
+      },
+      5000,
+    );
+  }
+  watchStop(): Promise<{ running?: boolean }> {
+    return this.call('watchStop', {}, 5000);
+  }
+  watchState(): Promise<ScreenWatchState> {
+    return this.call('watchState', {}, 5000);
   }
 
   dispose(): void {

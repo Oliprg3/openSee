@@ -89,6 +89,10 @@ namespace OpenSee
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
         [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint period);
         [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint period);
+        [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+        [DllImport("gdi32.dll")] public static extern int SetStretchBltMode(IntPtr hdc, int mode);
+        [DllImport("gdi32.dll")] public static extern bool StretchBlt(IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest, IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, uint rop);
 
         public const uint INPUT_MOUSE = 0;
         public const uint INPUT_KEYBOARD = 1;
@@ -138,6 +142,24 @@ namespace OpenSee
         private static int lastEscTick = 0;
         private static readonly int myPid = Process.GetCurrentProcess().Id;
         private static ImageCodecInfo jpegCodec;
+
+        // Background screen-change monitor (watchStart / watchStop / watchState): a tiny thread samples
+        // a downscaled thumbnail of the desktop with StretchBlt and emits "screenChange" events, so the
+        // agent can wait for the screen to settle without taking or uploading repeated screenshots.
+        private static readonly object watchLock = new object();
+        private static volatile bool watchRunning = false;
+        private static int watchGen = 0;
+        private static int watchCols = 80;
+        private static int watchRows = 45;
+        private static int watchIntervalMs = 150;
+        private static int watchThreshold = 1;
+        private static int watchVersion = 0;
+        private static long watchLastChangeMs = 0;
+        private static int watchScore = 0;
+        private static int watchSamples = 0;
+        private static long watchLastEmitMs = 0;
+        private static int watchChangedPx = 0;
+        private static int watchTotalPx = 0;
 
         // Shared geometry for a screenshot (and the UIA tree captured against the same image).
         private class ShotGeom
@@ -272,6 +294,198 @@ namespace OpenSee
             lock (writeLock) { try { outWriter.WriteLine(Json.Serialize(obj)); } catch { } }
         }
 
+        // ---------- background screen-change monitor ----------
+        private static long NowMs()
+        {
+            return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
+
+        /** Grab a small downscaled thumbnail of the virtual screen as 32-bit pixels (BGRA). */
+        private static byte[] SampleScreen(int cols, int rows)
+        {
+            try
+            {
+                Rectangle vs = SystemInformation.VirtualScreen;
+                if (vs.Width <= 0 || vs.Height <= 0) return null;
+                using (Bitmap tiny = new Bitmap(cols, rows, PixelFormat.Format32bppRgb))
+                {
+                    using (Graphics gfx = Graphics.FromImage(tiny))
+                    {
+                        IntPtr dst = gfx.GetHdc();
+                        IntPtr src = Native.GetDC(IntPtr.Zero);
+                        try
+                        {
+                            // HALFTONE averages pixels while shrinking, so small text changes still register.
+                            Native.SetStretchBltMode(dst, 4);
+                            Native.StretchBlt(dst, 0, 0, cols, rows, src, vs.X, vs.Y, vs.Width, vs.Height, 0x00CC0020);
+                        }
+                        finally
+                        {
+                            if (src != IntPtr.Zero) Native.ReleaseDC(IntPtr.Zero, src);
+                            gfx.ReleaseHdc(dst);
+                        }
+                    }
+                    BitmapData bd = tiny.LockBits(new Rectangle(0, 0, cols, rows), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                    try
+                    {
+                        int len = Math.Abs(bd.Stride) * rows;
+                        byte[] buf = new byte[len];
+                        Marshal.Copy(bd.Scan0, buf, 0, len);
+                        return buf;
+                    }
+                    finally { tiny.UnlockBits(bd); }
+                }
+            }
+            catch { return null; }
+        }
+
+        private static void WatchLoop(int gen)
+        {
+            byte[] prev = null;
+            while (true)
+            {
+                int cols, rows, interval, threshold;
+                lock (watchLock)
+                {
+                    if (!watchRunning || gen != watchGen) return;
+                    cols = watchCols; rows = watchRows; interval = watchIntervalMs; threshold = watchThreshold;
+                }
+                byte[] cur = SampleScreen(cols, rows);
+                if (cur != null && cur.Length >= 4)
+                {
+                    if (prev != null && prev.Length == cur.Length)
+                    {
+                        int total = cur.Length / 4;
+                        int changed = 0;
+                        for (int i = 0; i + 3 < cur.Length; i += 4)
+                        {
+                            int db = Math.Abs(cur[i] - prev[i]);
+                            int dg = Math.Abs(cur[i + 1] - prev[i + 1]);
+                            int dr = Math.Abs(cur[i + 2] - prev[i + 2]);
+                            if (db + dg + dr >= 24) changed++;
+                        }
+                        int score = total > 0 ? (int)Math.Round(changed * 1000.0 / total) : 0;
+                        long now = NowMs();
+                        bool emit = false;
+                        int version = 0;
+                        int emitScore = 0;
+                        int emitChanged = 0;
+                        lock (watchLock)
+                        {
+                            if (!watchRunning || gen != watchGen) return;
+                            watchScore = score;
+                            watchChangedPx = changed;
+                            watchTotalPx = total;
+                            watchSamples++;
+                            if (score >= threshold)
+                            {
+                                watchVersion++;
+                                watchLastChangeMs = now;
+                                if (now - watchLastEmitMs >= 220)
+                                {
+                                    watchLastEmitMs = now;
+                                    emit = true;
+                                    version = watchVersion;
+                                    emitScore = score;
+                                    emitChanged = changed;
+                                }
+                            }
+                        }
+                        if (emit)
+                        {
+                            Dictionary<string, object> data = new Dictionary<string, object>();
+                            data["version"] = version;
+                            data["score"] = emitScore;
+                            data["changedPx"] = emitChanged;
+                            data["totalPx"] = total;
+                            data["cols"] = cols;
+                            data["rows"] = rows;
+                            data["at"] = now;
+                            WriteEvent("screenChange", data);
+                        }
+                    }
+                    prev = cur;
+                }
+                int sleepMs = Math.Max(60, interval);
+                int slept = 0;
+                while (slept < sleepMs)
+                {
+                    if (!watchRunning) return;
+                    int step = Math.Min(50, sleepMs - slept);
+                    Thread.Sleep(step);
+                    slept += step;
+                }
+            }
+        }
+
+        private static Dictionary<string, object> WatchStart(Dictionary<string, object> args)
+        {
+            int interval = Math.Max(80, Math.Min(1000, Int(args, "intervalMs", 150)));
+            int cols = Math.Max(24, Math.Min(160, Int(args, "cols", 80)));
+            int rows = Math.Max(14, Math.Min(120, Int(args, "rows", 45)));
+            int threshold = Math.Max(0, Math.Min(100, Int(args, "threshold", 1)));
+            int gen;
+            lock (watchLock)
+            {
+                watchIntervalMs = interval;
+                watchCols = cols;
+                watchRows = rows;
+                watchThreshold = threshold;
+                watchRunning = true;
+                gen = ++watchGen;
+                watchVersion = 0;
+                watchLastChangeMs = 0;
+                watchLastEmitMs = 0;
+                watchScore = 0;
+                watchSamples = 0;
+                watchChangedPx = 0;
+                watchTotalPx = 0;
+            }
+            Thread t = new Thread(delegate() { WatchLoop(gen); });
+            t.IsBackground = true;
+            t.Name = "openSee-watch";
+            t.Start();
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["running"] = true;
+            res["cols"] = cols;
+            res["rows"] = rows;
+            res["intervalMs"] = interval;
+            res["threshold"] = threshold;
+            return res;
+        }
+
+        private static Dictionary<string, object> WatchStop()
+        {
+            lock (watchLock)
+            {
+                watchRunning = false;
+                watchGen++;
+            }
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["running"] = false;
+            return res;
+        }
+
+        private static Dictionary<string, object> WatchState()
+        {
+            lock (watchLock)
+            {
+                long now = NowMs();
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["running"] = watchRunning;
+                res["version"] = watchVersion;
+                res["lastChangeAt"] = watchLastChangeMs;
+                res["lastChangeAgeMs"] = watchLastChangeMs > 0 ? Math.Max(0, now - watchLastChangeMs) : -1;
+                res["score"] = watchScore;
+                res["samples"] = watchSamples;
+                res["cols"] = watchCols;
+                res["rows"] = watchRows;
+                res["changedPx"] = watchChangedPx;
+                res["totalPx"] = watchTotalPx;
+                return res;
+            }
+        }
+
         // Keep the last foreground window that does not belong to openSee, so openSee can hand focus back.
         private static void TrackForeground()
         {
@@ -325,6 +539,9 @@ namespace OpenSee
             switch (cmd)
             {
                 case "info": return Info();
+                case "watchStart": return WatchStart(args);
+                case "watchStop": return WatchStop();
+                case "watchState": return WatchState();
                 case "windows": return WindowsList();
                 case "remember": return Remember(args);
                 case "restore": return Restore();
@@ -434,7 +651,7 @@ namespace OpenSee
             if (remembered != IntPtr.Zero && Native.IsWindow(remembered))
             {
                 ForceForeground(remembered);
-                Thread.Sleep(35);
+                Thread.Sleep(8);
                 ok = Native.GetForegroundWindow() == remembered;
             }
             res["ok"] = ok;
@@ -448,7 +665,7 @@ namespace OpenSee
             IntPtr hwnd = new IntPtr(Convert.ToInt64(args.ContainsKey("hwnd") ? args["hwnd"] : 0));
             if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) throw new Exception("Window not found");
             ForceForeground(hwnd);
-            Thread.Sleep(45);
+            Thread.Sleep(8);
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["ok"] = Native.GetForegroundWindow() == hwnd;
             res["window"] = WindowInfo(hwnd);
@@ -846,7 +1063,7 @@ namespace OpenSee
             int dx = x - from.X, dy = y - from.Y;
             double dist = Math.Sqrt((double)dx * dx + (double)dy * dy);
             int dur = durationMs;
-            if (dur <= 0) dur = (int)Math.Round(Math.Max(0.0, Math.Min(300.0, 32.0 + Math.Sqrt(dist) * 2.0)));
+            if (dur <= 0) dur = (int)Math.Round(Math.Max(0.0, Math.Min(36.0, 8.0 + Math.Sqrt(dist) * 0.3)));
             if (dist < 1.5) dur = 0;
             Dictionary<string, object> ev = new Dictionary<string, object>();
             ev["fromX"] = from.X; ev["fromY"] = from.Y; ev["toX"] = x; ev["toY"] = y; ev["durationMs"] = dur;
@@ -867,7 +1084,7 @@ namespace OpenSee
                 int cy = (int)Math.Round(from.Y + dy * ease);
                 Native.SetCursorPos(cx, cy);
                 if (t >= 1.0) break;
-                Thread.Sleep(4);
+                Thread.Sleep(1);
             }
             Native.SetCursorPos(x, y);
         }
@@ -876,7 +1093,7 @@ namespace OpenSee
         {
             int x = Int(args, "x", 0), y = Int(args, "y", 0);
             PlaceCursor(x, y, 0);
-            Thread.Sleep(5);
+            Thread.Sleep(1);
             return new Dictionary<string, object> { { "x", x }, { "y", y } };
         }
 
@@ -887,7 +1104,7 @@ namespace OpenSee
             int clicks = Math.Max(1, Math.Min(3, Int(args, "clicks", 1)));
             POINT before; Native.GetCursorPos(out before);
             PlaceCursor(x, y, 0);
-            Thread.Sleep(12);
+            Thread.Sleep(2);
             uint down = button == "right" ? Native.MOUSEEVENTF_RIGHTDOWN : button == "middle" ? Native.MOUSEEVENTF_MIDDLEDOWN : Native.MOUSEEVENTF_LEFTDOWN;
             uint up = button == "right" ? Native.MOUSEEVENTF_RIGHTUP : button == "middle" ? Native.MOUSEEVENTF_MIDDLEUP : Native.MOUSEEVENTF_LEFTUP;
             for (int i = 0; i < clicks; i++)
@@ -896,9 +1113,9 @@ namespace OpenSee
                 ev["x"] = x; ev["y"] = y; ev["button"] = button; ev["index"] = i; ev["count"] = clicks;
                 EmitCursor("click", ev);
                 Native.mouse_event(down, 0, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(6);
+                Thread.Sleep(1);
                 Native.mouse_event(up, 0, 0, 0, UIntPtr.Zero);
-                if (i < clicks - 1) Thread.Sleep(45);
+                if (i < clicks - 1) Thread.Sleep(16);
             }
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["x"] = x; res["y"] = y; res["button"] = button; res["clicks"] = clicks;
@@ -909,19 +1126,19 @@ namespace OpenSee
         private static Dictionary<string, object> Drag(Dictionary<string, object> args)
         {
             int fx = Int(args, "fromX", 0), fy = Int(args, "fromY", 0), tx = Int(args, "toX", 0), ty = Int(args, "toY", 0);
-            int duration = Math.Max(80, Math.Min(3000, Int(args, "durationMs", 450)));
+            int duration = Math.Max(30, Math.Min(3000, Int(args, "durationMs", 120)));
             string button = Str(args, "button", "left").ToLowerInvariant();
             uint down = button == "right" ? Native.MOUSEEVENTF_RIGHTDOWN : button == "middle" ? Native.MOUSEEVENTF_MIDDLEDOWN : Native.MOUSEEVENTF_LEFTDOWN;
             uint up = button == "right" ? Native.MOUSEEVENTF_RIGHTUP : button == "middle" ? Native.MOUSEEVENTF_MIDDLEUP : Native.MOUSEEVENTF_LEFTUP;
             PlaceCursor(fx, fy, 0);
-            Thread.Sleep(12);
+            Thread.Sleep(2);
             Native.mouse_event(down, 0, 0, 0, UIntPtr.Zero);
-            Thread.Sleep(10);
+            Thread.Sleep(2);
             Dictionary<string, object> ev = new Dictionary<string, object>();
             ev["fromX"] = fx; ev["fromY"] = fy; ev["toX"] = tx; ev["toY"] = ty; ev["durationMs"] = duration;
             EmitCursor("glide", ev);
-            int steps = 40;
-            int stepMs = Math.Max(3, duration / steps);
+            int steps = 16;
+            int stepMs = Math.Max(1, duration / steps);
             for (int i = 1; i <= steps; i++)
             {
                 double t = (double)i / steps;
@@ -933,7 +1150,7 @@ namespace OpenSee
                 Thread.Sleep(stepMs);
             }
             Native.SetCursorPos(tx, ty);
-            Thread.Sleep(14);
+            Thread.Sleep(2);
             Native.mouse_event(up, 0, 0, 0, UIntPtr.Zero);
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["fromX"] = fx; res["fromY"] = fy; res["toX"] = tx; res["toY"] = ty;
@@ -945,14 +1162,14 @@ namespace OpenSee
             int x = Int(args, "x", int.MinValue), y = Int(args, "y", int.MinValue);
             string dir = Str(args, "direction", "down").ToLowerInvariant();
             int amount = Math.Max(1, Math.Min(25, Int(args, "amount", 3)));
-            if (x != int.MinValue && y != int.MinValue) { Native.SetCursorPos(x, y); Thread.Sleep(12); }
+            if (x != int.MinValue && y != int.MinValue) { Native.SetCursorPos(x, y); Thread.Sleep(1); }
             for (int i = 0; i < amount; i++)
             {
                 if (dir == "up") Native.mouse_event(Native.MOUSEEVENTF_WHEEL, 0, 0, 120, UIntPtr.Zero);
                 else if (dir == "down") Native.mouse_event(Native.MOUSEEVENTF_WHEEL, 0, 0, -120, UIntPtr.Zero);
                 else if (dir == "left") Native.mouse_event(Native.MOUSEEVENTF_HWHEEL, 0, 0, -120, UIntPtr.Zero);
                 else if (dir == "right") Native.mouse_event(Native.MOUSEEVENTF_HWHEEL, 0, 0, 120, UIntPtr.Zero);
-                Thread.Sleep(12);
+                Thread.Sleep(1);
             }
             return new Dictionary<string, object> { { "direction", dir }, { "amount", amount } };
         }
@@ -963,6 +1180,20 @@ namespace OpenSee
             a[0].type = Native.INPUT_KEYBOARD; a[0].u.ki.wVk = 0; a[0].u.ki.wScan = (ushort)ch; a[0].u.ki.dwFlags = Native.KEYEVENTF_UNICODE;
             a[1].type = Native.INPUT_KEYBOARD; a[1].u.ki.wVk = 0; a[1].u.ki.wScan = (ushort)ch; a[1].u.ki.dwFlags = Native.KEYEVENTF_UNICODE | Native.KEYEVENTF_KEYUP;
             Native.SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        // Send a whole chunk of unicode characters in one SendInput call (fast, ordered).
+        private static void SendUnicodeBatch(string chunk)
+        {
+            if (string.IsNullOrEmpty(chunk)) return;
+            INPUT[] a = new INPUT[chunk.Length * 2];
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                char ch = chunk[i];
+                a[i * 2].type = Native.INPUT_KEYBOARD; a[i * 2].u.ki.wVk = 0; a[i * 2].u.ki.wScan = (ushort)ch; a[i * 2].u.ki.dwFlags = Native.KEYEVENTF_UNICODE;
+                a[i * 2 + 1].type = Native.INPUT_KEYBOARD; a[i * 2 + 1].u.ki.wVk = 0; a[i * 2 + 1].u.ki.wScan = (ushort)ch; a[i * 2 + 1].u.ki.dwFlags = Native.KEYEVENTF_UNICODE | Native.KEYEVENTF_KEYUP;
+            }
+            Native.SendInput((uint)a.Length, a, Marshal.SizeOf(typeof(INPUT)));
         }
 
         private static string Snippet(string text, int max)
@@ -990,7 +1221,7 @@ namespace OpenSee
                     if (text == null) Clipboard.Clear(); else Clipboard.SetText(text);
                     return true;
                 }
-                catch { Thread.Sleep(25); }
+                catch { Thread.Sleep(6); }
             }
             return false;
         }
@@ -1000,7 +1231,7 @@ namespace OpenSee
             for (int i = 0; i < 5; i++)
             {
                 try { return Clipboard.ContainsText() ? Clipboard.GetText() : null; }
-                catch { Thread.Sleep(20); }
+                catch { Thread.Sleep(5); }
             }
             return null;
         }
@@ -1028,16 +1259,15 @@ namespace OpenSee
             bool clear = Bool(args, "clear", false);
             bool submit = Bool(args, "submit", false);
             bool paste = Bool(args, "paste", false);
-            if (clear || paste || submit) Thread.Sleep(8); // let the clicked field take keyboard focus
+            if (clear || paste || submit) Thread.Sleep(2); // let the clicked field take keyboard focus
             POINT at; Native.GetCursorPos(out at);
             int total = 0;
             foreach (char c in text) if (c != '\r') total++;
-            int baseDelay = total > 240 ? 2 : total > 90 ? 3 : 4;
             // Announce the typing burst first so the overlay can show its typing indicator.
-            int estimate = Math.Max(180, total * (baseDelay + 2) + 160);
-            if (paste) estimate = 300;
-            if (clear) estimate += 90;
-            if (submit) estimate += 130;
+            int estimate = Math.Max(140, total * 2 + 130);
+            if (paste) estimate = 240;
+            if (clear) estimate += 70;
+            if (submit) estimate += 100;
             Dictionary<string, object> ev = new Dictionary<string, object>();
             ev["x"] = at.X; ev["y"] = at.Y; ev["chars"] = total; ev["durationMs"] = estimate;
             string snip = Snippet(text, 60);
@@ -1046,9 +1276,9 @@ namespace OpenSee
             int typed = 0;
             if (clear)
             {
-                SendChord(new int[] { 0x11, 0x41 }, 10); // Ctrl+A
+                SendChord(new int[] { 0x11, 0x41 }, 2); // Ctrl+A
                 TapVk(0x2E, true); // Delete
-                Thread.Sleep(10);
+                Thread.Sleep(2);
             }
             bool didPaste = false;
             if (paste && total > 0)
@@ -1057,48 +1287,57 @@ namespace OpenSee
                 bool ok = SetClipboardWithRetry(text);
                 if (ok)
                 {
-                    Thread.Sleep(10);
-                    SendChord(new int[] { 0x11, 0x56 }, 16); // Ctrl+V
+                    Thread.Sleep(2);
+                    SendChord(new int[] { 0x11, 0x56 }, 2); // Ctrl+V
                     typed = total;
                     didPaste = true;
-                    Thread.Sleep(80);
+                    Thread.Sleep(20);
                     bool restored = SetClipboardWithRetry(prev);
                     if (!restored) { /* clipboard stays on the pasted text; harmless */ }
                 }
             }
             if (!didPaste)
             {
+                // Send plain text in batches with no per-character sleep, so long text lands at once.
+                StringBuilder batch = new StringBuilder();
                 foreach (char c in text)
                 {
                     if (c == '\r') continue;
                     if (c == '\n')
                     {
+                        if (batch.Length > 0) { SendUnicodeBatch(batch.ToString()); batch.Length = 0; }
                         TapVk(0x0D, false);
                         typed++;
-                        Thread.Sleep(10);
                         continue;
                     }
                     if (c == '\t')
                     {
+                        if (batch.Length > 0) { SendUnicodeBatch(batch.ToString()); batch.Length = 0; }
                         TapVk(0x09, false);
                         typed++;
-                        Thread.Sleep(8);
                         continue;
                     }
-                    SendUnicode(c);
-                    typed++;
-                    int delay = baseDelay + Rng.Next(0, 3);
-                    if (c == ' ') delay += 2;
-                    Thread.Sleep(delay);
+                    batch.Append(c);
+                    if (batch.Length >= 64)
+                    {
+                        SendUnicodeBatch(batch.ToString());
+                        typed += batch.Length;
+                        batch.Length = 0;
+                    }
+                }
+                if (batch.Length > 0)
+                {
+                    SendUnicodeBatch(batch.ToString());
+                    typed += batch.Length;
                 }
             }
             if (submit)
             {
-                Thread.Sleep(28);
+                Thread.Sleep(6);
                 TapVk(0x0D, false);
-                Thread.Sleep(22);
+                Thread.Sleep(4);
             }
-            Thread.Sleep(6);
+            Thread.Sleep(1);
             Dictionary<string, object> done = new Dictionary<string, object>();
             done["x"] = at.X; done["y"] = at.Y; done["chars"] = typed;
             EmitCursor("typed", done);
@@ -1151,14 +1390,14 @@ namespace OpenSee
             foreach (object o in raw) vks.Add(Convert.ToInt32(o));
             if (vks.Count == 0) throw new Exception("No keys");
             int repeat = Math.Max(1, Math.Min(25, Int(args, "repeat", 1)));
-            int gapMs = Math.Max(0, Math.Min(500, Int(args, "gapMs", 30)));
+            int gapMs = Math.Max(0, Math.Min(500, Int(args, "gapMs", 8)));
             int[] arr = vks.ToArray();
             Dictionary<string, object> res = null;
             int totalSent = 0;
             for (int i = 0; i < repeat; i++)
             {
                 bool last = i == repeat - 1;
-                res = SendKeysOnce(arr, last ? 12 : gapMs);
+                res = SendKeysOnce(arr, last ? 2 : gapMs);
                 totalSent += Convert.ToInt32(res["sent"]);
                 if (last) break;
             }
@@ -1221,14 +1460,12 @@ namespace OpenSee
             }
             pts = AddIntermediates(pts, 10);
             if (pts.Count == 0) { info["points"] = 0; info["ms"] = 0; return info; }
-            int dur = Math.Max(80, Math.Min(4000, durationMs));
+            int dur = Math.Max(20, Math.Min(4000, durationMs));
             Stopwatch sw = Stopwatch.StartNew();
             PlaceCursor(pts[0].X, pts[0].Y, 0);
-            Thread.Sleep(10);
             Native.mouse_event(Native.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
-            Thread.Sleep(10);
             int n = pts.Count;
-            int chunks = Math.Max(1, Math.Min(24, (int)Math.Ceiling(dur / 55.0)));
+            int chunks = Math.Max(1, Math.Min(12, (int)Math.Ceiling(dur / 25.0)));
             int chunkSize = Math.Max(1, (int)Math.Ceiling((double)n / chunks));
             int emitted = 0;
             POINT lastEmit = pts[0];
@@ -1238,7 +1475,7 @@ namespace OpenSee
                 Native.SetCursorPos(pts[i].X, pts[i].Y);
                 double target = (double)i / Math.Max(1, n - 1) * dur;
                 int wait = (int)Math.Round(target - sw.ElapsedMilliseconds);
-                if (wait > 0) Thread.Sleep(Math.Min(wait, 6));
+                if (wait > 0) Thread.Sleep(Math.Min(wait, 4));
                 bool chunkEnd = ((i + 1) % chunkSize == 0) || i == n - 1;
                 if (chunkEnd)
                 {
@@ -1251,9 +1488,9 @@ namespace OpenSee
                 }
             }
             Native.SetCursorPos(pts[n - 1].X, pts[n - 1].Y);
-            Thread.Sleep(8);
+            Thread.Sleep(2);
             Native.mouse_event(Native.MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-            Thread.Sleep(14);
+            Thread.Sleep(2);
             info["points"] = n; info["ms"] = (int)sw.ElapsedMilliseconds; info["events"] = emitted;
             return info;
         }
@@ -1293,9 +1530,9 @@ namespace OpenSee
                         pts.Add(q);
                     }
                     if (pts.Count < 2) continue;
-                    DrawPath(pts, Bool(op, "closed", false), Int(op, "durationMs", 300));
+                    DrawPath(pts, Bool(op, "closed", false), Int(op, "durationMs", 80));
                     paths++;
-                    Thread.Sleep(8);
+                    Thread.Sleep(2);
                 }
             }
             Dictionary<string, object> res = new Dictionary<string, object>();

@@ -20,7 +20,7 @@ export const MODE_LABELS: Record<Mode, string> = {
 };
 
 export const MODE_HINTS: Record<Mode, string> = {
-  act: 'openSee clicks and types for you — full control, with approval for risky steps.',
+  act: 'OpenSee clicks and types for you — full control, with approval for risky steps.',
   dry: 'Plans every step and shows what it would do. Nothing is clicked or typed.',
   guide: 'Highlights where to click and tells you what to do. You stay in control.',
 };

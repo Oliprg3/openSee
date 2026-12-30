@@ -458,6 +458,49 @@ describe('Gemini low-latency effort', () => {
     expect(bodies[3].reasoning_effort).toBeUndefined();
   });
 
+  it('turns DeepSeek thinking off on a gateway, and drops the switch if the gateway rejects it', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let rejectThinking = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || '{}'));
+        bodies.push(body);
+        if (rejectThinking && body.thinking) {
+          return new Response(
+            JSON.stringify({ error: { message: 'Unsupported parameter: thinking is always on for this model' } }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return okStream();
+      }),
+    );
+    const gateway: ResolvedProvider = {
+      id: 'tr',
+      label: 'TokenRouter',
+      kind: 'openai',
+      baseUrl: 'https://api.tokenrouter.com/v1',
+      apiKey: 'k',
+    };
+    await openaiChat(req(gateway, 'deepseek/deepseek-v4.1-flash-1214-free'));
+    expect(bodies[0].reasoning_effort).toBe('none');
+    expect(bodies[0].thinking).toEqual({ type: 'disabled' });
+    // A Pro model keeps low effort and never asks for thinking off.
+    await openaiChat(req(gateway, 'deepseek/deepseek-v4-pro'));
+    expect(bodies[1].reasoning_effort).toBe('low');
+    expect(bodies[1].thinking).toBeUndefined();
+    // A gateway that rejects the switch still works, and the switch is not sent again.
+    rejectThinking = true;
+    const res = await openaiChat(req(gateway, 'deepseek/deepseek-v4.1-flash-1214-free'));
+    expect(res.text).toBe('ok');
+    expect(bodies[2].thinking).toEqual({ type: 'disabled' });
+    expect(bodies[3].thinking).toBeUndefined();
+    expect(bodies[3].reasoning_effort).toBe('none');
+    await openaiChat(req(gateway, 'deepseek/deepseek-v4.1-flash-1214-free'));
+    expect(bodies[4].thinking).toBeUndefined();
+    expect(bodies[4].reasoning_effort).toBe('none');
+  });
+
   it('follows a retired-model hint on 404, skipping the old name repeated in the error', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal(

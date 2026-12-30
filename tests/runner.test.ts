@@ -435,6 +435,8 @@ describe('Runner: helpers', () => {
         observe: (helper) => {
           helper.observe = async (o) => {
             helper.calls.push({ name: 'observe', ...(o !== undefined ? { args: o } : {}) });
+            // Simulate real helper work so the accounted metric is deterministic even on fast machines.
+            await new Promise((resolve) => setTimeout(resolve, 12));
             return { shot: { ...helper.shotData }, info: { ...helper.infoData }, uia: { ...helper.uiaData } };
           };
         },
@@ -474,6 +476,68 @@ describe('Runner: helpers', () => {
     runners.push(h.runner);
     await expect(h.runner.helper.observe!({})).rejects.toThrow('observe boom');
     expect(events).toEqual(['hide', 'show']);
+  });
+
+  it('helper proxy forwards the background screen watch methods as passive calls', async () => {
+    const plain = newRunner();
+    expect(typeof plain.runner.helper.watchStart).toBe('undefined');
+    expect(typeof plain.runner.helper.watchStop).toBe('undefined');
+    expect(typeof plain.runner.helper.watchState).toBe('undefined');
+
+    const events: string[] = [];
+    const watchState = {
+      running: true,
+      version: 2,
+      lastChangeAt: 1_000,
+      lastChangeAgeMs: 50,
+      score: 3,
+      samples: 4,
+      cols: 80,
+      rows: 45,
+    };
+    const receivers: unknown[] = [];
+    const h = makeHarness(
+      {},
+      {
+        observe: (helper) => {
+          helper.watchStart = async function (this: FakeHelper, opts) {
+            receivers.push(this);
+            this.calls.push({ name: 'watchStart', args: opts });
+            return { running: true };
+          };
+          helper.watchStop = async function (this: FakeHelper) {
+            receivers.push(this);
+            this.calls.push({ name: 'watchStop' });
+            return { running: false };
+          };
+          helper.watchState = async function (this: FakeHelper) {
+            receivers.push(this);
+            this.calls.push({ name: 'watchState' });
+            return watchState;
+          };
+        },
+        host: {
+          hideForCapture: () => events.push('hide'),
+          showAfterCapture: () => events.push('show'),
+        },
+      },
+    );
+    runners.push(h.runner);
+    expect(typeof h.runner.helper.watchStart).toBe('function');
+    expect(typeof h.runner.helper.watchStop).toBe('function');
+    expect(typeof h.runner.helper.watchState).toBe('function');
+
+    await expect(
+      h.runner.helper.watchStart!({ intervalMs: 120, cols: 64, rows: 36, threshold: 2 }),
+    ).resolves.toEqual({ running: true });
+    await expect(h.runner.helper.watchState!()).resolves.toEqual(watchState);
+    await expect(h.runner.helper.watchStop!()).resolves.toEqual({ running: false });
+
+    // Watch calls are passive: no focus restore, no window hiding, no extra info queries.
+    expect(receivers).toEqual([h.helper, h.helper, h.helper]);
+    expect(h.helper.names()).toEqual(['watchStart', 'watchState', 'watchStop']);
+    expect(h.helper.callsOf('watchStart')[0].args).toEqual({ intervalMs: 120, cols: 64, rows: 36, threshold: 2 });
+    expect(events).toEqual([]);
   });
 
   it('warms the provider connection before the direct engine calls the model', async () => {

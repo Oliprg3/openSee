@@ -81,7 +81,7 @@ export class WindowManager {
 
   private captureHidden: BrowserWindow[] = [];
 
-  /** Hide all openSee windows for a moment so screenshots show only the real screen. */
+  /** Hide all OpenSee windows for a moment so screenshots show only the real screen. */
   hideForCapture(): void {
     const list: Array<BrowserWindow | null> = [this.overlay, this.guideWin];
     for (const r of this.rings) list.push(r.win);
@@ -135,7 +135,7 @@ export class WindowManager {
       roundedCorners: false,
       focusable: true,
       acceptFirstMouse: true,
-      title: 'openSee',
+      title: 'OpenSee',
       icon: resourcePath('icon.png'),
       webPreferences: securePrefs({ backgroundThrottling: false }),
     });
@@ -145,7 +145,7 @@ export class WindowManager {
     } catch {
       /* windows: no-op */
     }
-    // Keep the openSee UI out of screenshots the model sees.
+    // Keep the OpenSee UI out of screenshots the model sees.
     try {
       win.setContentProtection(true);
     } catch {
@@ -500,7 +500,7 @@ export class WindowManager {
           roundedCorners: false,
           show: false,
           enableLargerThanScreen: true,
-          title: 'openSee Ring',
+          title: 'OpenSee Ring',
           webPreferences: securePrefs({ backgroundThrottling: false }),
         });
       } catch {
@@ -609,7 +609,7 @@ export class WindowManager {
           roundedCorners: false,
           show: false,
           enableLargerThanScreen: true,
-          title: 'openSee Guide',
+          title: 'OpenSee Guide',
           webPreferences: securePrefs({ backgroundThrottling: false }),
         });
       } catch {
@@ -815,7 +815,7 @@ export class WindowManager {
         roundedCorners: false,
         show: false,
         enableLargerThanScreen: true,
-        title: 'openSee Cursor',
+        title: 'OpenSee Cursor',
         icon: resourcePath('icon.png'),
         webPreferences: securePrefs({ backgroundThrottling: false }),
       });
@@ -1078,7 +1078,7 @@ export class WindowManager {
         minWidth: 900,
         minHeight: 600,
         show: false,
-        title: 'openSee Settings',
+        title: 'OpenSee Settings',
         backgroundColor: dark ? '#101010' : '#f5f3ef',
         icon: resourcePath('icon.png'),
         autoHideMenuBar: true,

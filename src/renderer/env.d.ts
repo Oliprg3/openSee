@@ -1,2 +1,5 @@
-// Ambient declarations for stylesheet side-effect imports handled by Vite.
 declare module '*.css';
+declare module '*.png' {
+  const src: string;
+  export default src;
+}

@@ -1,6 +1,6 @@
-// openSee MCP stdio server. Launched by OpenCode as `electron.exe mcp-server.cjs` with
-// ELECTRON_RUN_AS_NODE=1 (or any Node). Exposes the openSee tools and forwards every tools/call
-// to the openSee desktop app's localhost bridge (URL + bearer token from env, or bridge.json).
+// OpenSee MCP stdio server. Launched by OpenCode as `electron.exe mcp-server.cjs` with
+// ELECTRON_RUN_AS_NODE=1 (or any Node). Exposes the OpenSee tools and forwards every tools/call
+// to the OpenSee desktop app's localhost bridge (URL + bearer token from env, or bridge.json).
 import fs from 'node:fs';
 import path from 'node:path';
 import { TOOL_DEFS } from '../shared/tools';
@@ -58,7 +58,7 @@ async function callBridge(name: string, args: unknown): Promise<McpToolResult> {
   const target = bridgeTarget();
   if (!target) {
     return errorResult(
-      'Error: openSee is not running or its bridge is unavailable. Tell the user openSee needs to stay open, or finish the task as blocked.',
+      'Error: OpenSee is not running or its bridge is unavailable. Tell the user OpenSee needs to stay open, or finish the task as blocked.',
     );
   }
   try {
@@ -78,7 +78,7 @@ async function callBridge(name: string, args: unknown): Promise<McpToolResult> {
       } catch {
         /* ignore */
       }
-      return errorResult(`Error: openSee bridge returned HTTP ${res.status}${detail ? ` (${detail})` : ''}.`);
+      return errorResult(`Error: OpenSee bridge returned HTTP ${res.status}${detail ? ` (${detail})` : ''}.`);
     }
     const j: any = await res.json();
     const content: McpContent[] = Array.isArray(j?.content)
@@ -98,8 +98,8 @@ async function callBridge(name: string, args: unknown): Promise<McpToolResult> {
     const timedOut = (e as { name?: string })?.name === 'TimeoutError';
     return errorResult(
       timedOut
-        ? 'Error: the openSee bridge timed out. The app may be busy or closed; finish the task as blocked if it keeps failing.'
-        : `Error: could not reach openSee (${msg}). The app may have been closed.`,
+        ? 'Error: the OpenSee bridge timed out. The app may be busy or closed; finish the task as blocked if it keeps failing.'
+        : `Error: could not reach OpenSee (${msg}). The app may have been closed.`,
     );
   }
 }
@@ -123,7 +123,7 @@ async function handleRequest(msg: any): Promise<void> {
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'opensee', version: VERSION },
           instructions:
-            'openSee desktop control tools: look at the screen, click, drag, scroll, type, press keys, open apps/URLs, wait, ask the user, finish.',
+            'OpenSee desktop control tools: look at the screen, click, drag, scroll, type, press keys, open apps/URLs, wait, ask the user, finish.',
         });
         return;
       }

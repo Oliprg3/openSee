@@ -7,6 +7,7 @@ import type { RiskAssessment } from '../shared/risk-types';
 import { stripToolPrefix, TOOL_NAMES } from '../shared/tools';
 import type { HelperInfo, ShotInfo, ToolExecResult, UiaElement, UiaResult } from '../shared/types';
 import { errorMessage, isStopError, StopError, type ToolRun } from './tool-run';
+import { decideSettle, parseWatchState } from './perception';
 
 const MAX_SHOT_WIDTH = 1024;
 const SHOT_QUALITY = 64;
@@ -29,7 +30,7 @@ const OPEN_WAIT_MS = 2000;
 /** Extra time after the window changes so its first frame is painted before the screenshot. */
 const OPEN_SETTLE_MS = 70;
 /** Short pauses after an input so menus, focus changes and animations show up in the follow-up screenshot. */
-const SETTLE_MS = { click: 40, key: 30, type: 28, drag: 24, scroll: 28, draw: 24 };
+const SETTLE_MS = { click: 6, key: 4, type: 4, drag: 3, scroll: 4, draw: 3 };
 const INTERACTIVE_ROLES = new Set([
   'button',
   'splitbutton',
@@ -491,7 +492,7 @@ export function buildDrawOps(rawShapes: unknown, shot: ShotInfo): DrawOp[] {
 
     // Duration follows the drawn length so strokes feel natural and never stall the run.
     const length = pathLength(pts, closed);
-    const durationMs = clamp(Math.round(length * 0.8), 120, 2400);
+    const durationMs = clamp(Math.round(length * 0.12), 24, 260);
     if (smooth) pts = smoothPath(pts, closed);
     pts = limitPoints(densify(pts, 10), MAX_DRAW_POINTS);
     if (pts.length < 2) continue;
@@ -554,7 +555,7 @@ function buildPlan(run: ToolRun, name: string, args: Record<string, unknown>): M
       if (fx == null || fy == null || tx == null || ty == null) {
         throw new Error('drag requires numeric fromX, fromY, toX and toY.');
       }
-      const durationMs = clamp(intOr(args.durationMs, 320), 80, 3000);
+      const durationMs = clamp(intOr(args.durationMs, 90), 30, 3000);
       const button = ['left', 'right', 'middle'].includes(String(args.button)) ? String(args.button) : 'left';
       const target = normalizeTarget(args.target) || 'drag';
       const from = toPhys(shot, fx, fy);
@@ -634,7 +635,7 @@ function buildPlan(run: ToolRun, name: string, args: Record<string, unknown>): M
         execute: async () => {
           if (clickPoint) {
             await run.helper.click({ x: clickPoint.x, y: clickPoint.y, button: 'left', clicks: 1 });
-            await settle(run, 22);
+            await settle(run, 2);
           }
           const payload: { text: string; clear?: boolean; submit?: boolean; paste?: boolean } = { text };
           if (clear) payload.clear = true;
@@ -679,7 +680,7 @@ function buildPlan(run: ToolRun, name: string, args: Record<string, unknown>): M
             const payload: { vks: number[]; repeat?: number; gapMs?: number } = { vks: parsedCombos[0].vks };
             if (repeat > 1) {
               payload.repeat = repeat;
-              payload.gapMs = 30;
+              payload.gapMs = 8;
             }
             await run.helper.key(payload);
             await settle(run, SETTLE_MS.key);
@@ -688,7 +689,7 @@ function buildPlan(run: ToolRun, name: string, args: Record<string, unknown>): M
           for (let i = 0; i < parsedCombos.length; i++) {
             if (run.isStopped()) throw new StopError();
             await run.helper.key({ vks: parsedCombos[i].vks });
-            if (i < parsedCombos.length - 1) await sleep(18);
+            if (i < parsedCombos.length - 1) await sleep(4);
           }
           await settle(run, SETTLE_MS.key);
         },
@@ -985,18 +986,81 @@ async function toolLook(run: ToolRun, args: Record<string, unknown>): Promise<To
   return { text: `${sceneFacts(shot, info)}\n${uiSection(uia)}`, image: { data: shot.image, mime: shot.mime } };
 }
 
+/** Smart wait: stop waiting once the screen settled after a change (bounded by the requested time). */
+const WAIT_QUIET_MS = 160;
+const WAIT_MIN_SETTLE_MS = 120;
+const WAIT_POLL_MS = 45;
+
+/**
+ * Wait up to `ms`, ending early once the background screen-change monitor saw the screen change
+ * and then stay quiet for a moment. Falls back to a plain abortable sleep when the helper has
+ * no monitor running; never requires a screenshot.
+ */
+async function waitForScreen(run: ToolRun, ms: number): Promise<{ elapsedMs: number; settled: boolean }> {
+  const watchState = run.helper.watchState;
+  if (typeof watchState !== 'function') {
+    await sleepAbortable(run, ms);
+    return { elapsedMs: ms, settled: false };
+  }
+  let base: ReturnType<typeof parseWatchState> = null;
+  try {
+    base = parseWatchState(await watchState.call(run.helper));
+  } catch {
+    base = null;
+  }
+  if (!base || !base.running) {
+    await sleepAbortable(run, ms);
+    return { elapsedMs: ms, settled: false };
+  }
+  const start = Date.now();
+  const baseVersion = base.version;
+  let lastChangeAt = base.lastChangeAt;
+  let changed = false;
+  let last = base;
+  for (;;) {
+    if (run.isStopped()) throw new StopError();
+    await run.checkpoint();
+    try {
+      last = parseWatchState(await watchState.call(run.helper)) ?? last;
+    } catch {
+      /* keep the last known state; the settle decision still works from change timestamps */
+    }
+    if (last.running) {
+      if (last.version !== baseVersion) changed = true;
+      if (last.lastChangeAt > lastChangeAt) lastChangeAt = last.lastChangeAt;
+    }
+    const now = Date.now();
+    const elapsed = now - start;
+    const sinceLastChangeMs = lastChangeAt > 0 ? Math.max(0, now - lastChangeAt) : Number.MAX_SAFE_INTEGER;
+    const decision = decideSettle({
+      elapsedMs: elapsed,
+      timeoutMs: ms,
+      changed,
+      sinceLastChangeMs,
+      quietMs: WAIT_QUIET_MS,
+      minWaitMs: WAIT_MIN_SETTLE_MS,
+    });
+    if (decision === 'settled') return { elapsedMs: elapsed, settled: true };
+    if (decision === 'timeout') return { elapsedMs: elapsed, settled: false };
+    const left = ms - elapsed;
+    if (left > 0) await sleep(Math.min(WAIT_POLL_MS, left));
+  }
+}
+
 async function toolWait(run: ToolRun, args: Record<string, unknown>, opts: ExecuteToolOptions = {}): Promise<ToolExecResult> {
   const ms = clamp(intOr(args.ms, 800), 200, 5000);
   if (run.mode === 'dry') return { text: `Dry run — skipped waiting ${ms} ms.` };
   if (run.mode === 'guide') return { text: 'Guide mode — skipped waiting; nothing changed on screen.' };
   run.setActivity(`Waiting ${ms} ms`);
-  await sleepAbortable(run, ms);
+  const waited = await waitForScreen(run, ms);
+  const doneLabel = waited.settled ? `Waited ${waited.elapsedMs} ms — the screen changed and settled.` : `Waited ${ms} ms.`;
+  const stepTitle = waited.settled ? `Waited ${waited.elapsedMs} ms (settled)` : `Waited ${ms} ms`;
   if (opts.skipShot) {
-    run.addStep({ type: 'tool', title: `Waited ${ms} ms`, status: 'ok' });
-    return { text: `Waited ${ms} ms. (No screenshot here — a later result in this same batch shows the screen.)` };
+    run.addStep({ type: 'tool', title: stepTitle, status: 'ok' });
+    return { text: `${doneLabel} (No screenshot here — a later result in this same batch shows the screen.)` };
   }
-  const result = await afterAction(run, `Waited ${ms} ms.`);
-  run.addStep({ type: result.isError ? 'error' : 'tool', title: `Waited ${ms} ms`, status: result.isError ? 'error' : 'ok' });
+  const result = await afterAction(run, doneLabel);
+  run.addStep({ type: result.isError ? 'error' : 'tool', title: stepTitle, status: result.isError ? 'error' : 'ok' });
   return result;
 }
 

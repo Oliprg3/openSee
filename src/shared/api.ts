@@ -65,12 +65,36 @@ export interface SpeakResult {
   provider?: string;
   /** True when audio was already delivered in chunks (see onSpeakChunk). */
   streamed?: boolean;
+  /** True when the reply was stopped/cancelled before it finished. */
+  cancelled?: boolean;
 }
+
+export interface LiveStartResult {
+  ok: boolean;
+  error?: string;
+  /** PCM16 mono sample rate the renderer should send microphone audio at. */
+  inputRate?: number;
+  /** Provider/model that answered the live session. */
+  provider?: string;
+}
+
+export type LiveVoiceStatus = 'connecting' | 'listening' | 'speaking' | 'working';
+
+export type LiveEvent =
+  | { kind: 'audio'; audioBase64: string; sampleRate: number }
+  | { kind: 'status'; status: LiveVoiceStatus }
+  | { kind: 'input-text'; text: string; final?: boolean }
+  | { kind: 'output-text'; text: string }
+  | { kind: 'interrupted' }
+  | { kind: 'error'; error: string }
+  | { kind: 'closed' };
 
 /** One streamed PCM16 audio chunk of a spoken reply. */
 export interface SpeakChunk {
   audioBase64: string;
   sampleRate: number;
+  /** Echo of the request token passed to speakText, to ignore stale chunks. */
+  requestId?: string;
 }
 
 export interface CursorEvent {
@@ -118,9 +142,19 @@ export interface OpenSeeApi {
   /** Transcribe a short WAV voice clip (base64) into command text. */
   transcribeAudio(audioBase64: string, mime?: string): Promise<VoiceResult>;
   /** Speak a reply with the active provider's voice. Returns base64 audio, or streams chunks. */
-  speakText(text: string): Promise<SpeakResult>;
+  speakText(text: string, requestId?: string): Promise<SpeakResult>;
+  /** Stop any in-flight spoken reply synthesis so it does not keep using the network. */
+  cancelSpeech(): void;
   /** Streamed PCM16 audio chunks for a spoken reply (arrives before speakText resolves). */
   onSpeakChunk(cb: (chunk: SpeakChunk) => void): () => void;
+  /** Start a realtime live-voice session (continuous mic streaming, no transcription step). */
+  startLive(mode: Mode): Promise<LiveStartResult>;
+  /** Send one base64 PCM16 microphone chunk to the active live-voice session. */
+  sendLiveAudio(audioBase64: string): void;
+  /** End the active live-voice session. */
+  stopLive(): void;
+  /** Live-voice events: model audio, status, transcripts, interruptions and errors. */
+  onLiveEvent(cb: (event: LiveEvent) => void): () => void;
   /** Quit openSee completely (same as the tray "Quit" item). */
   quitApp(): void;
   /** Fired when the global voice hotkey is pressed. */

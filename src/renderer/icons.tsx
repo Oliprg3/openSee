@@ -1,4 +1,4 @@
-// Inline SVG icon set (no external assets). Stroke icons inherit currentColor.
+// Inline SVG icon set. Stroke icons inherit currentColor.
 import type { CSSProperties, ReactNode } from 'react';
 
 const PATHS = {
@@ -35,7 +35,12 @@ const PATHS = {
   drag: 'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3',
   scroll: 'M12 7v4',
   mic: 'M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5M9 20.5h6',
+  phone: 'M6.5 3.5h3l1.5 4-2 1.4a11 11 0 0 0 5.1 5.1l1.4-2 4 1.5v3a2 2 0 0 1-2.2 2A15.5 15.5 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2z',
   send: 'M4.5 12L20 4.5l-4 15.5-4.4-6.2z',
+  pen: 'M4 20l4.1-1 10.4-10.4a2.2 2.2 0 0 0-3.1-3.1L5 15.9 4 20zM13.7 6.9l3.4 3.4',
+  eraser: 'M4.8 15.2l7.8-8.4a1.8 1.8 0 0 1 2.6 0l3 3a1.8 1.8 0 0 1 0 2.6l-6.4 6.6H7.4l-2.6-2.6a1.4 1.4 0 0 1 0-1.9zM10.5 8.8l5.2 5.2M8.5 19.5H20',
+  undo: 'M9 7L4.5 11.5 9 16M5 11.5h8.5a5 5 0 0 1 5 5v1',
+  redo: 'M15 7l4.5 4.5L15 16M19 11.5h-8.5a5 5 0 0 0-5 5v1',
   circleDot: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
   stopCircle: 'M8.5 8.5h7v7h-7z',
   playCircle: 'M10 8.5l6 3.5-6 3.5z',
@@ -166,16 +171,8 @@ export function Icon({
   );
 }
 
-const CRAB_CLAW =
-  'M10.2 15.7C7.3 15.3 4.3 13.3 3.4 9.8C2.8 7.6 3.2 5.2 4.3 3.7C4.6 3.3 5.2 3.4 5.4 3.9' +
-  'C5.8 5 6.2 6.3 6.6 7.5C6.7 7.9 7 8.2 7.3 7.9C8 6.8 8.8 5.3 9.6 3.9C9.9 3.4 10.5 3.4 10.7 3.9' +
-  'C11.1 5.8 11.2 8.2 11.8 10.3C12.2 12 11.9 14 10.7 15.5Z';
-const CRAB_SHELL =
-  'M20 15.6C25.9 15.6 30.5 18.7 30.5 22.9C30.5 27.1 25.9 30 20 30C14.1 30 9.5 27.1 9.5 22.9C9.5 18.7 14.1 15.6 20 15.6Z';
-
 /**
- * The openSee sea-glass crab: an ink shell, coral pincers and calm blinking eyes.
- * Purely geometric — no external art — so it stays crisp everywhere from 16px to the tray icon.
+ * The OpenSee logo: a soft pink smiling cloud. The eyes blink open and closed.
  */
 export function Mascot({ size = 34, className }: { size?: number; className?: string }) {
   return (
@@ -184,28 +181,31 @@ export function Mascot({ size = 34, className }: { size?: number; className?: st
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 40 40" fill="none">
-        <g stroke="currentColor" strokeWidth="2.15" strokeLinecap="round" fill="none">
-          <path d="M11.6 24.4C9.4 25 7.9 26.3 7.1 28" />
-          <path d="M14.4 28.3C13.2 29.5 12.5 30.8 12.2 32.1" />
-          <path d="M28.4 24.4C30.6 25 32.1 26.3 32.9 28" />
-          <path d="M25.6 28.3C26.8 29.5 27.5 30.8 27.8 32.1" />
+      <svg viewBox="0 0 512 512" fill="none">
+        {/* Back cloud lobes (deeper pink) */}
+        <g fill="#f27fa9">
+          <circle cx="362" cy="214" r="68" />
+          <circle cx="428" cy="288" r="76" />
+          <circle cx="328" cy="300" r="86" />
+          <rect x="290" y="300" width="200" height="92" rx="46" />
         </g>
-        <g stroke="var(--coral)" strokeWidth="2.9" strokeLinecap="round" fill="none">
-          <path d="M13.4 18.6C11.8 17.6 10.4 16.6 9.4 15.8" />
-          <path d="M26.6 18.6C28.2 17.6 29.6 16.6 30.6 15.8" />
+        {/* Front cloud (light pink) */}
+        <g fill="#ffb4d2">
+          <circle cx="182" cy="236" r="132" />
+          <circle cx="96" cy="322" r="86" />
+          <circle cx="398" cy="322" r="84" />
+          <rect x="96" y="290" width="302" height="118" rx="59" />
         </g>
-        <path fill="var(--coral)" d={CRAB_CLAW} />
-        <path fill="var(--coral)" transform="translate(40 0) scale(-1 1)" d={CRAB_CLAW} />
-        <path fill="currentColor" d={CRAB_SHELL} />
-        <ellipse className="mascotEye" cx="15.7" cy="21.4" rx="1.95" ry="2.2" fill="var(--accent-ink)" />
-        <ellipse className="mascotEye" cx="24.3" cy="21.4" rx="1.95" ry="2.2" fill="var(--accent-ink)" />
-        <path
-          d="M17.4 25.4c1.4 1.2 3.8 1.2 5.2 0"
-          stroke="var(--accent-ink)"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-        />
+        {/* Cheeks */}
+        <circle cx="143" cy="345" r="10" fill="#ff8fa8" />
+        <circle cx="367" cy="345" r="10" fill="#ff8fa8" />
+        {/* Smile */}
+        <path d="M200 326Q256 366 312 326" stroke="#1c1f24" strokeWidth="19" strokeLinecap="round" />
+        {/* Blinking eyes */}
+        <g className="cloudEye">
+          <rect x="162" y="262" width="36" height="48" rx="18" fill="#1c1f24" />
+          <rect x="312" y="262" width="36" height="48" rx="18" fill="#1c1f24" />
+        </g>
       </svg>
     </span>
   );

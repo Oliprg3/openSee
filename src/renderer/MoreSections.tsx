@@ -59,8 +59,8 @@ export function OpenCodeSection({ app, patch, notify, go }: SectionProps) {
       if (res.ok) {
         notify(
           connect
-            ? "Connected — your OpenCode sessions can now use openSee's desktop tools."
-            : 'Disconnected the openSee entry from your OpenCode config.',
+            ? "Connected — your OpenCode sessions can now use OpenSee's desktop tools."
+            : 'Disconnected the OpenSee entry from your OpenCode config.',
         );
       } else {
         notify(res.integration.error || 'Could not update the OpenCode config.', 'bad');
@@ -79,7 +79,7 @@ export function OpenCodeSection({ app, patch, notify, go }: SectionProps) {
       <SectionHead
         icon="window"
         title="OpenCode"
-        sub="openSee can hand tasks to the OpenCode CLI installed on this PC — including its free vision models."
+        sub="OpenSee can hand tasks to the OpenCode CLI installed on this PC — including its free vision models."
       />
 
       <Card className={cls('ocStatusCard', oc.installed && 'ok')}>
@@ -99,7 +99,7 @@ export function OpenCodeSection({ app, patch, notify, go }: SectionProps) {
               {oc.checking
                 ? 'Looking for opencode on your PATH and asking it for its version and models.'
                 : oc.installed
-                  ? 'openSee runs each task in its own private workspace with an isolated agent config.'
+                  ? 'OpenSee runs each task in its own private workspace with an isolated agent config.'
                   : 'Install it below, or set a custom path if it lives somewhere unusual.'}
             </span>
           </div>
@@ -201,7 +201,7 @@ export function OpenCodeSection({ app, patch, notify, go }: SectionProps) {
         <div className="hintLine">
           <Icon name="info" size={13} />
           <span>
-            Pick a model with vision so openSee can see your screen. Models ending in <code>-free</code> work without
+            Pick a model with vision so OpenSee can see your screen. Models ending in <code>-free</code> work without
             any API key or sign-in. The list is filled from <code>opencode models</code> plus known free vision
             models.
           </span>
@@ -268,7 +268,7 @@ export function OpenCodeSection({ app, patch, notify, go }: SectionProps) {
           <Icon name="info" size={13} />
           <span>
             Point this at <code>opencode.exe</code>, <code>opencode.cmd</code> or <code>opencode.ps1</code>. When left
-            empty, openSee looks for <code>opencode</code> on your PATH and prefers the native executable.
+            empty, OpenSee looks for <code>opencode</code> on your PATH and prefers the native executable.
           </span>
         </div>
       </Card>
@@ -281,11 +281,11 @@ export function OpenCodeSection({ app, patch, notify, go }: SectionProps) {
           </span>
           <div className="provInfo">
             <div className="provName">
-              Use openSee tools from your own OpenCode sessions{' '}
+              Use OpenSee tools from your own OpenCode sessions{' '}
               {integ.connected ? <Badge tone="ok">Connected</Badge> : <Badge tone="muted">Not connected</Badge>}
             </div>
             <div className="provUrl">
-              Adds an <code>opensee</code> MCP server to your global OpenCode config. openSee must be running when you
+              Adds an <code>opensee</code> MCP server to your global OpenCode config. OpenSee must be running when you
               use it.
             </div>
             <div className="provKey">
@@ -318,8 +318,8 @@ export function OpenCodeSection({ app, patch, notify, go }: SectionProps) {
         <div className="hintLine">
           <Icon name="info" size={13} />
           <span>
-            Tasks you start in openSee don't need this — openSee already gives each OpenCode run its own isolated
-            config and agent. Connect only if you also want to call openSee from your own OpenCode sessions.
+            Tasks you start in OpenSee don't need this — OpenSee already gives each OpenCode run its own isolated
+            config and agent. Connect only if you also want to call OpenSee from your own OpenCode sessions.
           </span>
         </div>
       </Card>
@@ -353,7 +353,7 @@ export function SafetySection({ app, patch }: SectionProps) {
 
   return (
     <div className="sec">
-      <SectionHead icon="shield" title="Safety" sub="You are always in control of what openSee is allowed to do." />
+      <SectionHead icon="shield" title="Safety" sub="You are always in control of what OpenSee is allowed to do." />
 
       <Card>
         <Row
@@ -377,7 +377,7 @@ export function SafetySection({ app, patch }: SectionProps) {
         <Row
           icon="userCheck"
           title="Hands-off protection"
-          hint="Pause automatically when you move the mouse or type while openSee is working. You never have to fight it for the keyboard."
+          hint="Pause automatically when you move the mouse or type while OpenSee is working. You never have to fight it for the keyboard."
           align="start"
         >
           <Toggle checked={s.handsOff} onChange={(v) => void patch({ handsOff: v })} ariaLabel="Hands-off protection" />
@@ -390,7 +390,7 @@ export function SafetySection({ app, patch }: SectionProps) {
               Step budget per task <Badge tone="accent">{steps} steps</Badge>
             </span>
           }
-          hint="How many model steps a single task may take with the Direct engine before openSee stops and asks. OpenCode manages its own steps."
+          hint="How many model steps a single task may take with the Direct engine before OpenSee stops and asks. OpenCode manages its own steps."
           align="start"
         >
           <div className="rangeWrap">
@@ -447,7 +447,7 @@ export function SafetySection({ app, patch }: SectionProps) {
           </span>
           <span className="modeCardText">
             <strong>Allow once</strong> approves just that action. <strong>Allow for this run</strong> approves repeats
-            for the rest of the task. <strong>Deny</strong> skips it — openSee won't retry a denied action.
+            for the rest of the task. <strong>Deny</strong> skips it — OpenSee won't retry a denied action.
           </span>
         </div>
       </div>
@@ -455,7 +455,7 @@ export function SafetySection({ app, patch }: SectionProps) {
       <div className="hintLine secNote">
         <Icon name="info" size={13} />
         <span>
-          openSee never types passwords, API keys or card numbers unless you explicitly gave them for the task. In
+          OpenSee never types passwords, API keys or card numbers unless you explicitly gave them for the task. In
           Guide and Dry run modes nothing is ever clicked or typed.
         </span>
       </div>
@@ -498,7 +498,7 @@ export function HistorySection({ app, notify }: SectionProps) {
   return (
     <div className="sec">
       <div className="secHeadRow">
-        <SectionHead icon="clock" title="History" sub="The last 100 tasks openSee ran on this computer." />
+        <SectionHead icon="clock" title="History" sub="The last 100 tasks OpenSee ran on this computer." />
         {history.length ? (
           confirmClear ? (
             <div className="clearConfirm">
@@ -560,7 +560,7 @@ const FEATURES: Array<{ icon: IconName; title: string; text: string }> = [
   { icon: 'shieldCheck', title: 'You stay in control', text: 'Pause, stop, approve risky steps, or let hands-off protection step aside when you take over.' },
   { icon: 'eye', title: 'Three modes', text: 'Act for full autonomy, Dry run to see the plan without touching anything, Guide to be shown where to click.' },
   { icon: 'globe', title: 'Any provider', text: 'OpenCode with free models, or OpenRouter, OpenAI, Anthropic, Gemini, Groq, DeepSeek, xAI, Mistral, Ollama and more.' },
-  { icon: 'lock', title: 'Local & private', text: 'Settings, history and encrypted API keys stay on this PC in %APPDATA%\\openSee.' },
+  { icon: 'lock', title: 'Local & private', text: 'Settings, history and encrypted API keys stay on this PC in %APPDATA%\\OpenSee.' },
 ];
 
 export function AboutSection({ app, patch, go }: SectionProps) {
@@ -571,7 +571,7 @@ export function AboutSection({ app, patch, go }: SectionProps) {
           <Mascot size={46} />
         </div>
         <h1>
-          openSee <span className="aboutVer">v{app.version}</span>
+          OpenSee <span className="aboutVer">v{app.version}</span>
         </h1>
         <p className="aboutTag">See it. Say it. Done.</p>
         <p className="aboutLead">
@@ -612,7 +612,7 @@ export function AboutSection({ app, patch, go }: SectionProps) {
         <div className="aboutRow">
           <span className="aboutRowLabel">Your data</span>
           <span>
-            Everything is stored locally in <code>%APPDATA%\openSee</code> — settings, providers, history and a private
+            Everything is stored locally in <code>%APPDATA%\OpenSee</code> — settings, providers, history and a private
             workspace. API keys are encrypted with Windows DPAPI (Electron safeStorage); with encryption unavailable
             they fall back to plain local storage. Keys are only sent to the provider you configured.
           </span>
@@ -621,7 +621,7 @@ export function AboutSection({ app, patch, go }: SectionProps) {
         <div className="aboutRow">
           <span className="aboutRowLabel">OpenCode</span>
           <span>
-            openSee drives your locally installed <code>opencode</code> CLI and writes an isolated agent config per
+            OpenSee drives your locally installed <code>opencode</code> CLI and writes an isolated agent config per
             run. Install or learn more at{' '}
             <button
               type="button"
@@ -637,7 +637,7 @@ export function AboutSection({ app, patch, go }: SectionProps) {
         <div className="aboutRow">
           <span className="aboutRowLabel">Disclaimer</span>
           <span>
-            openSee is an independent project. <strong>Not affiliated with OpenAI, OpenCode, or any AI provider.</strong>{' '}
+            OpenSee is an independent project. <strong>Not affiliated with OpenAI, OpenCode, or any AI provider.</strong>{' '}
             Product names are used only to describe compatibility.
           </span>
         </div>

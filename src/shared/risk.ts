@@ -187,7 +187,7 @@ export function confirmAllKey(tool: string, args: Record<string, unknown>): Risk
     .slice(0, 48);
   return {
     risky: true,
-    reason: 'You asked openSee to approve every action before it happens',
+    reason: 'You asked OpenSee to approve every action before it happens',
     key: `${tool}:${slug}`,
     label,
   };

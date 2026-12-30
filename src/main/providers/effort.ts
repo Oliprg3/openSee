@@ -116,11 +116,33 @@ export function nextEffort(effort: string): string | null {
 
 /** Learned per provider+model effort overrides so a rejected value is never retried on later turns. */
 const effortCache = new Map<string, string | null>();
+/** Gateways that rejected the thinking-off object ({"thinking":{"type":"disabled"}}). */
+const thinkingOffRejections = new Set<string>();
 
 /** Test hook: forget learned effort overrides. */
 export function resetEffortCache(): void {
   effortCache.clear();
   toolChoiceRejections.clear();
+  thinkingOffRejections.clear();
+}
+
+/** True when the model family accepts {"thinking":{"type":"disabled"}} to turn thinking off.
+ * DeepSeek V4 / V4.1 Flash think by default with high effort; some gateways ignore
+ * reasoning_effort, so the explicit switch is needed for a fast reply. */
+export function supportsThinkingOff(model: string): boolean {
+  const raw = String(model || '').toLowerCase().replace(/^models\//, '');
+  const m = (raw.split('/').pop() || '').trim();
+  return /deepseek/.test(m) && !/reasoner|(^|-)r1($|-)|pro($|-)/.test(m);
+}
+
+/** True when this provider+model rejected the thinking-off object. */
+export function thinkingOffRejected(provider: ResolvedProvider, model: string): boolean {
+  return thinkingOffRejections.has(effortKey(provider, model));
+}
+
+/** Remember that the thinking-off object does not work for this provider+model. */
+export function rememberThinkingOffRejection(provider: ResolvedProvider, model: string): void {
+  thinkingOffRejections.add(effortKey(provider, model));
 }
 
 function effortKey(provider: ResolvedProvider, model: string): string {

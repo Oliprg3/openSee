@@ -1,5 +1,5 @@
 // OpenCode engine: runs `opencode run --format json --agent opensee -m <model> <task>` inside a private
-// workspace whose opencode.json wires the openSee MCP server (openSee.exe + mcp-server.cjs) to our bridge.
+// workspace whose opencode.json wires the OpenSee MCP server (OpenSee.exe + mcp-server.cjs) to our bridge.
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -46,7 +46,7 @@ export function buildOpencodeConfig(opts: OpenCodeRunOptions): Record<string, un
     default_agent: 'opensee',
     agents: {
       opensee: {
-        description: 'openSee desktop operator — sees the screen and controls mouse and keyboard.',
+        description: 'OpenSee desktop operator — sees the screen and controls mouse and keyboard.',
         mode: 'primary',
         system: opts.systemPrompt,
         permissions: [

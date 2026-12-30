@@ -1,4 +1,4 @@
-// The overlay UI: a compact command bar that expands into the openSee workspace.
+// The overlay UI: a compact command bar that expands into the OpenSee workspace.
 // Visual geometry matches the hit rectangles in main/windows.ts (PILL_HIT / PANEL_HIT).
 import {
   useCallback,
@@ -13,8 +13,18 @@ import type { OverlayUiState } from '../shared/api';
 import { voiceHotkeyTitle } from '../shared/hotkeys';
 import type { AppState, Mode, RiskDecision, RunView, StepView, StepType, StepStatus } from '../shared/types';
 import { Icon, Mascot, type IconName } from './icons';
+import { useLiveVoice } from './useLiveVoice';
 import { useVoice } from './useVoice';
-import { playSpeakChunk, speakText } from './voice';
+import {
+  createSpeechSession,
+  onSpeakingChange,
+  playSpeakChunk,
+  primeSpeech,
+  speakText,
+  stopSpeaking,
+  type SpeechSession,
+} from './voice';
+import { cleanSpeechText, diffStreamText, speechNorm, splitSpeakable } from './speechStream';
 import {
   ENGINE_LABELS,
   MODE_HINTS,
@@ -97,6 +107,20 @@ interface PlanItem {
   state: PlanState;
 }
 
+interface RunSpeechState {
+  runId: string;
+  session: SpeechSession | null;
+  /** Last snapshot of run.stream that was fed to the sentence splitter. */
+  streamPrev: string;
+  /** Text not yet completed into a speakable sentence. */
+  segmenter: string;
+  /** Cleaned text enqueued for the current live session (for final-summary dedupe). */
+  spokenAll: string;
+  askKey: string;
+  phase: 'stream' | 'ask' | 'final';
+  finishStarted: boolean;
+}
+
 function buildPlan(run: RunView): PlanItem[] {
   const items: PlanItem[] = [];
   for (const s of run.steps) {
@@ -141,6 +165,10 @@ export function App() {
   // "What else?" follow-up box under a finished run.
   const [followText, setFollowText] = useState('');
   const [followBusy, setFollowBusy] = useState(false);
+  // Live voice: one continuous realtime session — microphone audio streams to the model and its
+  // spoken reply streams back, with no recording or batch transcription step.
+  const [live, setLive] = useState(false);
+  const [speakingNow, setSpeakingNow] = useState(false);
 
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const barInputRef = useRef<HTMLInputElement | null>(null);
@@ -154,8 +182,12 @@ export function App() {
   const spokenKeyRef = useRef('');
   // Hands-free conversation: tap the mic once, then it keeps listening after every reply.
   const handsFreeRef = useRef(false);
+  const liveRef = useRef(false);
   const runRef = useRef<RunView | null>(null);
   const followBusyRef = useRef(false);
+  // Streaming spoken reply state for the current run, and a run id muted after interruption.
+  const speechRef = useRef<RunSpeechState | null>(null);
+  const ignoreRunIdRef = useRef('');
 
   useTheme(app?.settings.theme);
 
@@ -173,7 +205,7 @@ export function App() {
       setWantFocus(true);
     });
     const offChunk = window.openSee.onSpeakChunk((c) => {
-      if (c && c.audioBase64) playSpeakChunk(c.audioBase64, c.sampleRate);
+      if (c && c.audioBase64) playSpeakChunk(c.audioBase64, c.sampleRate, c.requestId);
     });
     window.openSee
       .getState()
@@ -195,6 +227,8 @@ export function App() {
   activeRef.current = active;
   runRef.current = run;
   const defMode = app?.settings.defaultMode;
+  // Voice needs at least one connected provider key.
+  const hasAnyKey = Boolean(app?.providers?.some((p) => p.hasKey));
 
   useEffect(() => {
     if (defMode && !modeTouched.current) setMode(defMode);
@@ -262,11 +296,18 @@ export function App() {
       startingRef.current = true;
       setStarting(true);
       setError('');
+      const prevSpeak = voiceSpeakRef.current;
+      // The previous run is being replaced/interrupted: mute its remaining speech immediately.
+      const cur = runRef.current;
+      if (cur?.id) ignoreRunIdRef.current = cur.id;
+      speechRef.current = null;
+      spokenKeyRef.current = '';
+      stopSpeaking();
+      // Set before awaiting so state pushed during start already knows whether to speak.
+      voiceSpeakRef.current = fromVoice;
       try {
         const res = await window.openSee.runStart(text, mode, followUp ? { followUp: true } : undefined);
         if (res.ok) {
-          voiceSpeakRef.current = fromVoice;
-          spokenKeyRef.current = '';
           setShowComposer(false);
           setWantFocus(false);
           setTask('');
@@ -274,12 +315,14 @@ export function App() {
           setVoiceError('');
           return true;
         }
+        voiceSpeakRef.current = prevSpeak;
         setError(res.error || 'Could not start the task.');
         // A failed follow-up keeps the finished run view (with its follow-up box) instead of the composer.
         if (!followUp) setShowComposer(true);
         if (fromVoice) setTask(text);
         return false;
       } catch (e) {
+        voiceSpeakRef.current = prevSpeak;
         setError((e as Error)?.message || String(e));
         if (!followUp) setShowComposer(true);
         if (fromVoice) setTask(text);
@@ -320,50 +363,63 @@ export function App() {
   }, [startTask, task]);
 
   // Latest voice controls, readable from callbacks/effects without re-subscribing.
-  const voiceRef = useRef<{ phase: string; start: () => void; cancel: () => void }>({
+  const voiceRef = useRef<{
+    phase: string;
+    start: () => void;
+    cancel: () => void;
+    monitor: () => void;
+    monitorToListen: () => void;
+  }>({
     phase: 'idle',
     start: () => undefined,
     cancel: () => undefined,
+    monitor: () => undefined,
+    monitorToListen: () => undefined,
   });
 
-  // ---- voice replies: speak questions and the final result of a voice-started run ----
-  useEffect(() => {
-    if (!run || !run.id || !voiceSpeakRef.current) return;
-    const speak = (t: string) => {
-      void (async () => {
-        const r = await speakText(t);
-        if (!r.ok) {
-          if (r.error) setVoiceError(r.error);
+  // Stop speaking and mute the current run (barge-in/hang-up/Esc/new task); later stream updates
+  // from that run are ignored instead of restarting speech.
+  const muteSpeech = useCallback(() => {
+    const cur = runRef.current;
+    if (cur?.id) ignoreRunIdRef.current = cur.id;
+    speechRef.current = null;
+    stopSpeaking();
+  }, []);
+
+  /** Hands-free / live: listen for the next command once a reply has finished playing. */
+  const listenAfterReply = useCallback((runId: string) => {
+    if (!handsFreeRef.current) return;
+    const cur = runRef.current;
+    if (!cur || cur.id !== runId) return;
+    if (cur.status === 'paused' || cur.status === 'running') return;
+    const ph = voiceRef.current.phase;
+    if (ph === 'monitoring') voiceRef.current.monitorToListen();
+    else if (ph === 'idle') voiceRef.current.start();
+  }, []);
+
+  /** Wait for a speech session to finish playing, then report errors or listen for the next turn. */
+  const finishSpeechState = useCallback(
+    (st: RunSpeechState, runId: string) => {
+      if (st.finishStarted) return;
+      st.finishStarted = true;
+      const session = st.session;
+      if (!session) {
+        if (speechRef.current === st) speechRef.current = null;
+        listenAfterReply(runId);
+        return;
+      }
+      void session.finish().then((outcome) => {
+        if (speechRef.current === st) speechRef.current = null;
+        if (outcome.cancelled) return;
+        if (!outcome.ok) {
+          if (outcome.error) setVoiceError(outcome.error);
           return;
         }
-        // Hands-free: when the reply has finished playing, listen for the next command.
-        if (!handsFreeRef.current || voiceRef.current.phase !== 'idle') return;
-        const cur = runRef.current;
-        if (!cur || cur.id !== run.id) return;
-        if (cur.status === 'paused' || cur.status === 'running') return;
-        voiceRef.current.start();
-      })();
-    };
-    if (run.status === 'awaiting' && run.ask?.question) {
-      const key = `ask:${run.id}:${run.ask.id}`;
-      if (spokenKeyRef.current === key) return;
-      spokenKeyRef.current = key;
-      speak(run.ask.kind === 'risk' ? `Approval needed. ${run.ask.question}` : run.ask.question);
-      return;
-    }
-    if (run.status === 'done' || run.status === 'error' || run.status === 'stopped') {
-      if (spokenKeyRef.current === run.id) return;
-      spokenKeyRef.current = run.id;
-      voiceSpeakRef.current = false;
-      const text =
-        run.status === 'stopped'
-          ? 'Task stopped.'
-          : run.status === 'error'
-            ? run.error || 'The task failed.'
-            : `${run.summary || 'Done.'}${run.outcome === 'done' ? ' What else?' : ''}`;
-      speak(text);
-    }
-  }, [run]);
+        listenAfterReply(runId);
+      });
+    },
+    [listenAfterReply],
+  );
 
   // ---- voice commands: mic -> transcript -> auto-send (hands-free loop) ----
   const onVoiceTranscript = useCallback(
@@ -374,6 +430,9 @@ export function App() {
       const followUp = Boolean(cur && cur.id && !isActiveStatus(cur.status));
       // Speaking while a task is running interrupts it, then starts the new request.
       if (cur && (cur.status === 'running' || cur.status === 'paused')) {
+        if (cur.id) ignoreRunIdRef.current = cur.id;
+        speechRef.current = null;
+        stopSpeaking();
         try {
           await window.openSee.runStop();
         } catch {
@@ -386,7 +445,7 @@ export function App() {
               window.clearInterval(t);
               resolve();
             }
-          }, 50);
+          }, 15);
           window.setTimeout(() => {
             window.clearInterval(t);
             resolve();
@@ -394,6 +453,8 @@ export function App() {
         });
       }
       if (cur && cur.status === 'awaiting' && cur.ask) {
+        speechRef.current = null;
+        stopSpeaking();
         if (cur.ask.kind === 'question') {
           // A spoken answer to the agent's question.
           void window.openSee.runAnswer(text);
@@ -409,21 +470,187 @@ export function App() {
             void window.openSee.runRisk('deny');
             return;
           }
-          void speakText('Say allow or deny.').then(() => {
-            if (handsFreeRef.current && voiceRef.current.phase === 'idle') voiceRef.current.start();
+          void speakText('Say allow or deny.').then((r) => {
+            if (r.cancelled) return;
+            if (!r.ok) {
+              if (r.error) setVoiceError(r.error);
+              return;
+            }
+            listenAfterReply(cur.id || '');
           });
           return;
         }
       }
       void startTask(text, true, followUp);
     },
-    [startTask],
+    [startTask, listenAfterReply],
   );
   const onVoiceError = useCallback((message: string) => {
     setVoiceError(message || 'Voice failed. Try again.');
   }, []);
   const voice = useVoice({ onTranscript: onVoiceTranscript, onError: onVoiceError });
-  voiceRef.current = { phase: voice.phase, start: voice.start, cancel: voice.cancel };
+  voiceRef.current = {
+    phase: voice.phase,
+    start: voice.start,
+    cancel: voice.cancel,
+    monitor: voice.monitor,
+    monitorToListen: voice.monitorToListen,
+  };
+  // Live voice: continuous bidirectional audio with a realtime speech model.
+  const liveVoice = useLiveVoice();
+  const liveStopRef = useRef<() => void>(() => undefined);
+  liveStopRef.current = liveVoice.stop;
+  useEffect(() => {
+    if (liveVoice.error) setVoiceError(liveVoice.error);
+  }, [liveVoice.error]);
+  useEffect(() => {
+    if (!live || liveVoice.active) return;
+    // The live session failed to start or closed on its own: leave live mode.
+    liveRef.current = false;
+    handsFreeRef.current = false;
+    setLive(false);
+  }, [live, liveVoice.active]);
+
+  // ---- voice replies: speak streamed assistant text in sentences, then questions/final results ----
+  useEffect(() => {
+    const r = run;
+    if (!r || !r.id) return;
+    // Live mode is spoken by the realtime model itself; never double-speak with batch TTS.
+    if (liveRef.current) return;
+    if (!voiceSpeakRef.current) return;
+    if (ignoreRunIdRef.current === r.id) return;
+    // The user is talking (barge-in) or their words are being transcribed: stay quiet for now.
+    if (voice.phase === 'listening' || voice.phase === 'transcribing') return;
+    const awaiting = r.status === 'awaiting' && Boolean(r.ask);
+    const terminal = r.status === 'done' || r.status === 'error' || r.status === 'stopped';
+    if (awaiting && r.ask) {
+      if (spokenKeyRef.current === `ask:${r.id}:${r.ask.id}`) return;
+    } else if (terminal) {
+      if (spokenKeyRef.current === r.id) return;
+    }
+
+    let st = speechRef.current;
+    if (!st || st.runId !== r.id) {
+      st = {
+        runId: r.id,
+        session: null,
+        streamPrev: '',
+        segmenter: '',
+        spokenAll: '',
+        askKey: '',
+        phase: 'stream',
+        finishStarted: false,
+      };
+      speechRef.current = st;
+    } else if (r.status === 'running' && st.finishStarted) {
+      // A new turn after an answered question: replace the finished question session.
+      if (st.session) stopSpeaking();
+      st = {
+        runId: r.id,
+        session: null,
+        streamPrev: '',
+        segmenter: '',
+        spokenAll: '',
+        askKey: '',
+        phase: 'stream',
+        finishStarted: false,
+      };
+      speechRef.current = st;
+    }
+    const cur = st;
+
+    const liveSession = (): SpeechSession => {
+      if (cur.session && !cur.session.isActive()) {
+        // Barge-in or another reply stopped this session: fresh session, and don't count
+        // interrupted text as already spoken for the final-summary dedupe.
+        cur.session = null;
+        cur.spokenAll = '';
+      }
+      if (!cur.session) cur.session = createSpeechSession();
+      return cur.session;
+    };
+    const enqueueText = (raw: string): void => {
+      const clean = cleanSpeechText(raw);
+      if (!clean) return;
+      const session = liveSession();
+      cur.spokenAll = (cur.spokenAll + ' ' + clean).slice(-12000);
+      session.enqueue(clean);
+    };
+    const flushSegmenter = (): void => {
+      const rest = cur.segmenter;
+      cur.segmenter = '';
+      if (rest.trim()) enqueueText(rest);
+    };
+    const feedText = (delta: string): void => {
+      if (!delta) return;
+      cur.segmenter += delta;
+      const { chunks, rest } = splitSpeakable(cur.segmenter);
+      cur.segmenter = rest;
+      for (const chunk of chunks) enqueueText(chunk);
+    };
+
+    // Diff the streamed snapshot (append-only growth + rolling tail cap / coalesced resets).
+    const nextStream = r.stream || '';
+    if (nextStream !== cur.streamPrev) {
+      if (!nextStream) {
+        cur.streamPrev = '';
+        flushSegmenter();
+      } else {
+        const { delta, reset } = diffStreamText(cur.streamPrev, nextStream);
+        cur.streamPrev = nextStream;
+        if (reset) flushSegmenter();
+        if (delta) feedText(delta);
+      }
+    }
+
+    if (awaiting && r.ask) {
+      flushSegmenter();
+      const key = `ask:${r.id}:${r.ask.id}`;
+      spokenKeyRef.current = key;
+      cur.askKey = key;
+      cur.phase = 'ask';
+      const question = r.ask.kind === 'risk' ? `Approval needed. ${r.ask.question}` : r.ask.question || '';
+      const qNorm = speechNorm(question);
+      const already = Boolean(qNorm) && speechNorm(cur.spokenAll).endsWith(qNorm);
+      if (question && !already) enqueueText(question);
+      if (cur.session) finishSpeechState(cur, r.id);
+      else {
+        speechRef.current = null;
+        listenAfterReply(r.id);
+      }
+      return;
+    }
+
+    if (terminal) {
+      flushSegmenter();
+      spokenKeyRef.current = r.id;
+      voiceSpeakRef.current = false;
+      cur.phase = 'final';
+      let text = '';
+      if (r.status === 'stopped') {
+        text = 'Task stopped.';
+      } else if (r.status === 'error') {
+        text = r.error || 'The task failed.';
+      } else {
+        const summary = (r.summary || '').trim();
+        const tail = r.outcome === 'done' ? 'What else?' : '';
+        // The streamed model text often already IS the final summary: don't repeat it.
+        const sumNorm = speechNorm(summary);
+        const covered = Boolean(sumNorm) && speechNorm(cur.spokenAll).endsWith(sumNorm);
+        if (covered) text = tail;
+        else text = tail ? `${summary || 'Done.'} ${tail}` : summary || 'Done.';
+      }
+      if (text) enqueueText(text);
+      if (cur.session) finishSpeechState(cur, r.id);
+      else {
+        speechRef.current = null;
+        listenAfterReply(r.id);
+      }
+    }
+  }, [run, voice.phase, finishSpeechState, listenAfterReply]);
+
+  // Track whether any spoken reply is being synthesized/played (including barge-in cancellation).
+  useEffect(() => onSpeakingChange((on) => setSpeakingNow(on)), []);
 
   // Focus the top bar input whenever the bar opens.
   useEffect(() => {
@@ -439,38 +666,88 @@ export function App() {
     }
   }, [ui.expanded, ui.panel, active, voice.phase]);
 
+  // Voice needs a connected provider key. When none exists, say so and open Settings.
+  const voiceGate = useCallback((): boolean => {
+    if ((app?.providers ?? []).some((p) => p.hasKey)) return true;
+    setVoiceError('Connect an API key first. Opening Settings → Models & Providers to add your key.');
+    window.openSee.overlayExpand(false);
+    window.openSee.openSettings('models');
+    return false;
+  }, [app?.providers]);
+  const voiceGateRef = useRef<() => boolean>(() => true);
+  voiceGateRef.current = voiceGate;
+
+  /** End the realtime live voice session (if any) and leave live mode. */
+  const stopLive = useCallback(() => {
+    liveRef.current = false;
+    handsFreeRef.current = false;
+    setLive(false);
+    liveStopRef.current();
+  }, []);
+
   // One tap on the mic starts hands-free mode; tap again (or Esc) to stop it.
   const toggleVoice = useCallback(() => {
     setVoiceError('');
+    if (liveRef.current) stopLive();
     if (voice.phase === 'idle') {
+      if (!voiceGate()) return;
       handsFreeRef.current = true;
+      primeSpeech();
       voice.start();
     } else {
       handsFreeRef.current = false;
+      muteSpeech();
       voice.cancel();
     }
-  }, [voice]);
+  }, [voice, voiceGate, muteSpeech, stopLive]);
+
+  // Live voice: continuous realtime conversation. Tap once to start streaming to the live model;
+  // tap End (or Esc) to end the session.
+  const toggleLive = useCallback(() => {
+    setVoiceError('');
+    if (liveRef.current) {
+      stopLive();
+      return;
+    }
+    if (!voiceGate()) return;
+    // Leave batch voice capture and spoken-reply TTS behind: live audio is full duplex.
+    muteSpeech();
+    voiceRef.current.cancel();
+    handsFreeRef.current = false;
+    liveRef.current = true;
+    setLive(true);
+    void liveVoice.start(mode);
+  }, [mode, voiceGate, muteSpeech, stopLive, liveVoice.start]);
 
   useEffect(() => {
     const offToggle = window.openSee.onVoiceToggle(() => {
       setVoiceError('');
+      if (liveRef.current) {
+        stopLive();
+        return;
+      }
       if (voiceRef.current.phase === 'idle') {
+        if (!voiceGateRef.current()) return;
         handsFreeRef.current = true;
+        primeSpeech();
         voiceRef.current.start();
       } else {
         handsFreeRef.current = false;
+        muteSpeech();
         voiceRef.current.cancel();
       }
     });
     const offCancel = window.openSee.onVoiceCancel(() => {
       handsFreeRef.current = false;
+      stopLive();
+      muteSpeech();
       voiceRef.current.cancel();
     });
     return () => {
       offToggle();
       offCancel();
     };
-  }, []);
+  }, [muteSpeech, stopLive]);
 
   useEffect(() => {
     if (!voiceError) return;
@@ -483,6 +760,7 @@ export function App() {
     if (app?.settings.defaultMode) setMode(app.settings.defaultMode);
     setError('');
     setFollowText('');
+    muteSpeech();
     // Forget the earlier conversation so the next task starts fresh.
     try {
       void window.openSee.runNew().catch(() => undefined);
@@ -491,7 +769,7 @@ export function App() {
     }
     setShowComposer(true);
     setWantFocus(true);
-  }, [app?.settings.defaultMode]);
+  }, [app?.settings.defaultMode, muteSpeech]);
 
   const sendAnswer = useCallback(
     async (text: string) => {
@@ -540,9 +818,11 @@ export function App() {
 
   const onShellKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key !== 'Escape') return;
-    if (voice.phase !== 'idle') {
+    if (voice.phase !== 'idle' || liveRef.current || liveVoice.status !== 'idle' || speakingNow) {
       e.stopPropagation();
       handsFreeRef.current = false;
+      stopLive();
+      muteSpeech();
       voice.cancel();
       return;
     }
@@ -558,7 +838,7 @@ export function App() {
   const awaitingQuestion = status === 'awaiting' && run?.ask?.kind === 'question';
   const theme = app?.settings.theme ?? 'light';
 
-  let pillTitle = 'Ask openSee to do anything';
+  let pillTitle = 'Ask OpenSee to do anything';
   let pillSub = 'See it. Say it. Done.';
   if (run) {
     if (status === 'running') {
@@ -566,10 +846,10 @@ export function App() {
       pillSub = run.stream || truncate(run.task, 90);
     } else if (status === 'paused') {
       pillTitle = run.pauseReason === 'hands-off' ? 'Paused — you took over' : 'Paused';
-      pillSub = 'Open openSee to resume or stop';
+      pillSub = 'Open OpenSee to resume or stop';
     } else if (status === 'awaiting') {
       pillTitle = awaitingRisk ? 'Needs your approval' : 'A question for you';
-      pillSub = run.ask?.question || 'Open openSee to respond';
+      pillSub = run.ask?.question || 'Open OpenSee to respond';
     } else if (run.id) {
       pillTitle = runStatusText(run);
       pillSub = run.summary || run.error || truncate(run.task, 90);
@@ -581,6 +861,23 @@ export function App() {
   } else if (voice.phase === 'transcribing') {
     pillTitle = 'Transcribing…';
     pillSub = 'Turning your voice into a command';
+  } else if (live) {
+    if (liveVoice.status === 'connecting') {
+      pillTitle = 'Connecting…';
+      pillSub = 'Starting live voice';
+    } else if (liveVoice.status === 'speaking' || speakingNow) {
+      pillTitle = 'Speaking…';
+      pillSub = liveVoice.outputText ? truncate(liveVoice.outputText, 120) : 'Answering out loud — live voice is on';
+    } else if (status === 'running' || status === 'paused') {
+      pillTitle = 'Live · working on it…';
+      pillSub = run?.activity || 'Handling your request';
+    } else if (liveVoice.status === 'working') {
+      pillTitle = 'Live · working on it…';
+      pillSub = run?.activity || 'Handling your request';
+    } else {
+      pillTitle = 'Live';
+      pillSub = liveVoice.inputText ? `You: ${truncate(liveVoice.inputText, 110)}` : 'Speak anytime. Tap End to stop live voice.';
+    }
   } else if (voiceError) {
     pillTitle = 'Voice unavailable';
     pillSub = voiceError;
@@ -658,7 +955,7 @@ export function App() {
               ? 'Listening… speak your command'
               : voice.phase === 'transcribing'
                 ? 'Transcribing…'
-                : 'Ask openSee to do anything on your computer…'
+                : 'Ask OpenSee to do anything on your computer…'
           }
           value={task}
           spellCheck={false}
@@ -700,13 +997,27 @@ export function App() {
           <div className="composerRight">
             <button
               type="button"
+              className={cls('liveBtn', live && 'on')}
+              title={live ? 'End live voice' : hasAnyKey ? 'Start live voice — talk naturally, hands-free' : 'Connect an API key first to use voice'}
+              aria-label="Live voice chat"
+              aria-pressed={live}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={toggleLive}
+            >
+              <span className="liveDot" aria-hidden="true" />
+              Live
+            </button>
+            <button
+              type="button"
               className={cls('iconBtn composerMic', voice.phase === 'listening' && 'isOn')}
               title={
                 voice.phase === 'listening'
                   ? 'Finish and send'
                   : voice.phase === 'transcribing'
                     ? 'Transcribing…'
-                    : voiceHotkeyTitle(app?.settings.voiceHotkey)
+                    : hasAnyKey
+                      ? voiceHotkeyTitle(app?.settings.voiceHotkey)
+                      : 'Connect an API key first to use voice'
               }
               aria-label="Voice command"
               disabled={starting || voice.phase === 'transcribing'}
@@ -736,47 +1047,94 @@ export function App() {
         </div>
       </div>
       <div className="composerHint">{MODE_HINTS[mode]}</div>
-      {error || voiceError ? (
+      {error || voiceError || (live ? liveVoice.error : '') ? (
         <div className="formError">
           <Icon name="alert" size={14} />
-          <span>{error || voiceError}</span>
+          <span>{error || voiceError || (live ? liveVoice.error : '')}</span>
         </div>
       ) : null}
     </div>
   );
 
-  // ---- voice status bar (shown while listening / transcribing) ----
+  // ---- voice status bar (shown while listening, transcribing or in a live call) ----
   const voiceMeterBars = [0.55, 0.85, 1, 0.72, 0.95, 0.62, 0.8];
+  const liveIsSpeaking = live && (liveVoice.status === 'speaking' || speakingNow);
+  const liveIsListening = live && liveVoice.status === 'listening';
+  const liveIsBusy = live && (liveVoice.status === 'connecting' || liveVoice.status === 'working' || active);
+  const liveBusy = voice.phase === 'transcribing' || liveIsBusy;
+  const liveTitle = live
+    ? liveVoice.status === 'connecting'
+      ? 'Connecting…'
+      : liveIsSpeaking
+        ? 'Speaking…'
+        : liveIsListening
+          ? 'Listening…'
+          : active || liveVoice.status === 'working'
+            ? 'Working on it…'
+            : 'Live'
+    : voice.phase === 'listening'
+      ? 'Listening…'
+      : voice.phase === 'transcribing'
+        ? 'Transcribing…'
+        : speakingNow
+          ? 'Speaking…'
+          : active
+            ? 'Working on it…'
+            : 'Live';
+  const liveSub = live
+    ? liveVoice.status === 'connecting'
+      ? 'Starting live voice…'
+      : liveIsSpeaking
+        ? liveVoice.outputText
+          ? `“${truncate(liveVoice.outputText, 120)}”`
+          : 'Answering out loud. Live voice stays on.'
+        : active || liveVoice.status === 'working'
+          ? run?.activity || 'Handling your request…'
+          : liveVoice.inputText
+            ? `“${truncate(liveVoice.inputText, 120)}”`
+            : 'Speak anytime. Tap End to stop live voice.'
+    : voice.phase === 'listening'
+      ? voice.seconds >= 18
+        ? `Wrap up — ${Math.max(1, 30 - voice.seconds)}s left`
+        : 'Speak your command. Pause when done — it sends itself.'
+      : voice.phase === 'transcribing'
+        ? 'Turning your voice into a command…'
+        : speakingNow
+          ? 'Answering out loud.'
+          : active
+            ? run?.activity || 'Handling your request…'
+            : 'Speak anytime. Tap End to stop live voice.';
   const voiceBar =
-    voice.phase !== 'idle' ? (
+    voice.phase !== 'idle' || live ? (
       <div
-        className={cls('voiceBar', voice.phase === 'transcribing' && 'isBusy')}
+        className={cls('voiceBar', live && 'isLive', liveBusy && 'isBusy')}
         role="status"
         aria-live="polite"
       >
         <span className="voiceGlyph">
-          {voice.phase === 'transcribing' ? (
+          {liveBusy ? (
             <Icon name="loader" size={15} className="spin" />
-          ) : (
+          ) : voice.phase === 'listening' || liveIsListening ? (
             <Icon name="mic" size={16} />
+          ) : (
+            <Icon name="phone" size={15} />
           )}
         </span>
         <div className="voiceInfo">
-          <strong>{voice.phase === 'listening' ? 'Listening…' : 'Transcribing…'}</strong>
-          <span>
-            {voice.phase === 'listening'
-              ? voice.seconds >= 18
-                ? `Wrap up — ${Math.max(1, 30 - voice.seconds)}s left`
-                : 'Speak your command. Pause when done — it sends itself.'
-              : 'Turning your voice into a command…'}
-          </span>
+          <strong>{liveTitle}</strong>
+          <span>{liveSub}</span>
         </div>
-        {voice.phase === 'listening' ? (
+        {voice.phase === 'listening' || liveIsListening ? (
           <div className="voiceMeter" aria-hidden="true">
             {voiceMeterBars.map((f, i) => (
               <i
                 key={i}
-                style={{ transform: `scaleY(${Math.max(0.16, Math.min(1, 0.14 + voice.level * 1.9 * f))})` }}
+                style={{
+                  transform: `scaleY(${Math.max(
+                    0.16,
+                    Math.min(1, 0.14 + (live ? liveVoice.level : voice.level) * 1.9 * f),
+                  )})`,
+                }}
               />
             ))}
           </div>
@@ -787,18 +1145,25 @@ export function App() {
               <Icon name="check" size={13} /> Done
             </button>
           ) : null}
-          <button
-            type="button"
-            className="iconBtn"
-            title="Cancel voice (Esc)"
-            aria-label="Cancel voice"
-            onClick={() => {
-              handsFreeRef.current = false;
-              voice.cancel();
-            }}
-          >
-            <Icon name="x" size={14} />
-          </button>
+          {live ? (
+            <button type="button" className="btn btnDanger btnSm" title="End live voice (Esc)" onClick={toggleLive}>
+              <Icon name="phone" size={13} /> End
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="iconBtn"
+              title="Cancel voice (Esc)"
+              aria-label="Cancel voice"
+              onClick={() => {
+                handsFreeRef.current = false;
+                muteSpeech();
+                voice.cancel();
+              }}
+            >
+              <Icon name="x" size={14} />
+            </button>
+          )}
         </div>
       </div>
     ) : null;
@@ -894,7 +1259,7 @@ export function App() {
           </div>
           <div className="agentBody">
             <div className="agentName">
-              openSee
+              OpenSee
               <span className="agentMeta">
                 {ENGINE_LABELS[run.engine]} · {run.model || 'model'}
               </span>
@@ -989,8 +1354,8 @@ export function App() {
                   <strong>{run.pauseReason === 'hands-off' ? 'Paused — you took over' : 'Paused'}</strong>
                   <span>
                     {run.pauseReason === 'hands-off'
-                      ? "You used the mouse or keyboard, so openSee stepped back. Resume when you're ready."
-                      : 'openSee is waiting. Resume to continue or stop the task.'}
+                      ? "You used the mouse or keyboard, so OpenSee stepped back. Resume when you're ready."
+                      : 'OpenSee is waiting. Resume to continue or stop the task.'}
                   </span>
                 </div>
                 <button type="button" className="btn btnAccent btnSm" onClick={() => void window.openSee.runResume()}>
@@ -1091,7 +1456,7 @@ export function App() {
                     <Icon name="x" size={14} /> Deny
                   </button>
                 </div>
-                <div className="riskNote">Denied actions are skipped — openSee adapts or asks something else.</div>
+                <div className="riskNote">Denied actions are skipped — OpenSee adapts or asks something else.</div>
               </div>
             ) : null}
 
@@ -1238,7 +1603,7 @@ export function App() {
   // Collapsed top bar: typed command when idle, live status while busy, result message when finished.
   const pillFinished = !active && voice.phase === 'idle' && Boolean(run?.id);
   const pillTyping = !active && voice.phase === 'idle' && !run?.id;
-  const expandedTitle = 'openSee';
+  const expandedTitle = 'OpenSee';
   const expandedSub = composerVisible
     ? 'Desktop agent · ready when you are'
     : run
@@ -1254,9 +1619,17 @@ export function App() {
       ? 'Listening…'
       : voice.phase === 'transcribing'
         ? 'Transcribing…'
-        : voiceError
-          ? voiceError
-          : !run
+        : live
+          ? liveVoice.status === 'connecting'
+            ? 'Connecting…'
+            : liveVoice.status === 'speaking' || speakingNow
+              ? 'Speaking…'
+              : active || liveVoice.status === 'working'
+                ? 'Working on it…'
+                : 'Live'
+          : voiceError
+            ? voiceError
+            : !run
             ? ''
             : status === 'running'
               ? run.activity || 'Working on it'
@@ -1270,13 +1643,15 @@ export function App() {
     ? 'Listening'
     : voice.phase === 'transcribing'
       ? 'Transcribing'
-      : awaitingRisk
+      : live
+        ? 'Live voice'
+        : awaitingRisk
         ? 'Needs your approval'
         : awaitingQuestion
           ? 'A question for you'
           : run
             ? runStatusText(run)
-            : 'Open openSee';
+            : 'Open OpenSee';
 
   const header = ui.expanded ? (
     <div className="hdr">
@@ -1287,7 +1662,7 @@ export function App() {
             ref={barInputRef}
             className="pillInput"
             type="text"
-            placeholder="Ask openSee to do anything on your computer…"
+            placeholder="Ask OpenSee to do anything on your computer…"
             value={task}
             spellCheck={false}
             autoComplete="off"
@@ -1320,13 +1695,27 @@ export function App() {
       <div className="hdrRight" data-no-drag>
         <button
           type="button"
+          className={cls('liveBtn', live && 'on')}
+          title={live ? 'End live voice' : hasAnyKey ? 'Start live voice — talk naturally, hands-free' : 'Connect an API key first to use voice'}
+          aria-label="Live voice chat"
+          aria-pressed={live}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={toggleLive}
+        >
+          <span className="liveDot" aria-hidden="true" />
+          Live
+        </button>
+        <button
+          type="button"
           className={cls('iconBtn', voice.phase === 'listening' && 'isOn')}
           title={
             voice.phase === 'listening'
               ? 'Finish and send voice command'
               : voice.phase === 'transcribing'
                 ? 'Transcribing…'
-                : voiceHotkeyTitle(app?.settings.voiceHotkey)
+                : hasAnyKey
+                  ? voiceHotkeyTitle(app?.settings.voiceHotkey)
+                  : 'Connect an API key first to use voice'
           }
           aria-label="Voice command"
           disabled={voice.phase === 'transcribing'}
@@ -1359,8 +1748,8 @@ export function App() {
         <button
           type="button"
           className="iconBtn pillQuit"
-          title="Close openSee completely (Ctrl+Shift+Q)"
-          aria-label="Close openSee"
+          title="Close OpenSee completely (Ctrl+Shift+Q)"
+          aria-label="Close OpenSee"
           onClick={() => window.openSee.quitApp()}
         >
           <Icon name="power" size={15} />
@@ -1392,7 +1781,7 @@ export function App() {
       <div className="hdr hdrOrb">
         <button
           type="button"
-          className={cls('orbBtn', voice.phase !== 'idle' && 'isLive')}
+          className={cls('orbBtn', (voice.phase !== 'idle' || live) && 'isLive')}
           title={orbLabel}
           aria-label={orbLabel}
           onClick={() => window.openSee.overlayBar()}
@@ -1403,7 +1792,7 @@ export function App() {
       </div>
       {hoverText ? (
         <div
-          className={cls('orbHover', voice.phase === 'listening' && 'isLive', typedHover.typing && 'isTyping')}
+          className={cls('orbHover', (voice.phase === 'listening' || live) && 'isLive', typedHover.typing && 'isTyping')}
           role="status"
           aria-live={typedHover.typing ? 'off' : 'polite'}
         >
