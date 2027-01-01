@@ -8,8 +8,8 @@ openSee watches your screen, understands plain-language tasks, and acts on your 
 
 Get the Windows `.exe` from the [releases page](https://github.com/Oliprg3/openSee/releases/latest):
 
-- [OpenSee-Setup-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/openSee-Setup-1.0.0.exe) — installer. It adds the OpenSee shortcut to the Start menu and the desktop.
-- [OpenSee-Portable-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/openSee-Portable-1.0.0.exe) — portable build. Runs without an install.
+- [OpenSee-Setup-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/OpenSee-Setup-1.0.0.exe) — installer. It adds the OpenSee shortcut to the Start menu and the desktop.
+- [OpenSee-Portable-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/OpenSee-Portable-1.0.0.exe) — portable build. Runs without an install.
 
 The build is not code-signed. If Windows SmartScreen warns you, choose **More info > Run anyway**.
 
