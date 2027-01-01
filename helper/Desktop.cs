@@ -879,7 +879,9 @@ namespace OpenSee
             try { info = Info(); } catch { info = null; }
             if (worker != null)
             {
-                int joinMs = Math.Max(1000, budgetMs + 600);
+                // Budget is checked between UIA elements; a single hung COM call can outlast it.
+                // Cap the wait so one frozen app cannot stall every observation for a full second.
+                int joinMs = Math.Max(250, Math.Min(500, budgetMs + 180));
                 try { worker.Join(joinMs); } catch { }
             }
             Dictionary<string, object> res = new Dictionary<string, object>();

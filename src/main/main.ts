@@ -239,6 +239,8 @@ if (!gotLock) {
     }
 
     helper = new HelperClient(helperExePath());
+    // Spawn the native helper while the app is idle so the first task does not pay .NET cold start.
+    void helper.info().catch(() => undefined);
     bridge = new Bridge(userDataFile('bridge.json'), async (name, args) => {
       if (!runner || !runner.isActive()) {
         return {
