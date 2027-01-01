@@ -194,6 +194,8 @@ export class Runner implements ToolRun, DirectEngineCtx {
   private inkScene: InkScene = { rev: 0, shapes: [] };
   private inkSeq = 0;
   private readonly proxiedHelper: HelperLike;
+  /** Focus checks are one helper round trip; share one check across rapid consecutive commands. */
+  private focusCheckAt = 0;
 
   constructor(private host: RunnerHost) {
     this.run = this.blankRun('act');
@@ -317,6 +319,7 @@ export class Runner implements ToolRun, DirectEngineCtx {
     this.stepSeq = 0;
     this.lastOwnInputAt = now;
     this.watchBusy = false;
+    this.focusCheckAt = 0;
     this.metrics = { modelCalls: 0, modelMs: 0, observeMs: 0, actionMs: 0, toolMs: 0 };
 
     const run = this.blankRun(useMode);
@@ -1328,14 +1331,19 @@ export class Runner implements ToolRun, DirectEngineCtx {
   // ---------- helper proxy: hand focus back to the real app before physical input ----------
 
   private async ensureTargetFocus(): Promise<void> {
+    // Consecutive commands in one action/batch happen within milliseconds; nothing steals OS
+    // foreground between them except our own open/restore (which invalidate this cache).
+    if (Date.now() - this.focusCheckAt < 250) return;
+    this.focusCheckAt = Date.now();
     try {
       const info = await this.host.helper.info();
       const fp = (info.foreground?.process || '').toLowerCase();
       if (fp && fp === selfProcessName()) {
         await this.host.helper.restore();
+        this.focusCheckAt = Date.now();
       }
     } catch {
-      /* ignore */
+      this.focusCheckAt = 0;
     }
   }
 
@@ -1369,7 +1377,12 @@ export class Runner implements ToolRun, DirectEngineCtx {
         }),
       windows: () => h.windows(),
       remember: (p) => h.remember(p),
-      restore: () => h.restore(),
+      restore: async () => {
+        this.focusCheckAt = 0;
+        const res = await h.restore();
+        this.focusCheckAt = Date.now();
+        return res;
+      },
       move: (a) =>
         timed('actionMs', async () => {
           await before();
@@ -1408,7 +1421,12 @@ export class Runner implements ToolRun, DirectEngineCtx {
       open: (a) =>
         timed('actionMs', async () => {
           await before();
-          return h.open(a);
+          try {
+            return await h.open(a);
+          } finally {
+            // A launched app may take or lose the foreground; re-check before the next command.
+            this.focusCheckAt = 0;
+          }
         }),
       ...(typeof h.canvas === 'function'
         ? {
