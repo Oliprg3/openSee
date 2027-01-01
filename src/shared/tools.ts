@@ -11,10 +11,9 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'look',
     description:
-      'Look at the screen. Takes a fresh screenshot of the whole desktop and, unless includeUi is false, ' +
-      'reads the accessibility tree of the foreground window. Returns the screenshot image plus the screen ' +
-      'size, cursor position, foreground window, and UI elements. Each UI element line shows @ (x,y) — the ' +
-      'CENTER point to click in this screenshot. Coordinates for click/drag/scroll/type always refer to the most recent screenshot.',
+      'Fresh full screenshot + foreground accessibility tree (unless includeUi is false), with screen size, ' +
+      'cursor and UI elements. Each element line shows @ (x,y), the CENTER point to click in this screenshot. ' +
+      'Coordinates for all tools refer to the most recent screenshot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -29,10 +28,8 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'zoom',
     description:
-      'Zoom into a region of the most recent screenshot to read small text, icons, toolbar buttons or controls ' +
-      'clearly. Pass x, y, w, h in pixels of the latest screenshot (a small box around what you want to inspect). ' +
-      'Returns a magnified high-resolution screenshot of just that region plus its accessibility tree. ' +
-      'After zoom, x/y coordinates for other tools refer to the ZOOMED image until the next action or look.',
+      'Magnify a region (x,y,w,h in latest-screenshot pixels) to read small text or icons; returns the zoomed ' +
+      'image + UI tree. Coordinates refer to the ZOOMED image until the next action or look.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -48,11 +45,9 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'click',
     description:
-      'Click at pixel (x,y) of the most recent screenshot. For anything listed in the UI elements, pass the ' +
-      'element\'s @ (x,y) center directly (clicks near a control\'s center snap to its exact center). Always give ' +
-      'a short "target" describing what you are clicking (e.g. "Send button" or "File menu") — it is used for ' +
-      'safety checks and the activity log. Use clicks: 2 for a double-click, button: "right" for a context menu. ' +
-      'Returns a fresh screenshot after the UI settles.',
+      'Click (x,y) in the latest screenshot; pass a listed element\'s @ (x,y) center directly (clicks near a ' +
+      'center snap to it). Give a short "target" for safety checks and the activity log. clicks:2 double-click, ' +
+      'button:"right" context menu. Returns a fresh screenshot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -106,10 +101,9 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'type',
     description:
-      'Type text with the keyboard into the focused field. Supports newlines, tabs, accents and Unicode. ' +
-      'Pass x,y to click that field first. Use clear:true to select-all and replace what is already in the field, ' +
-      'and submit:true to press Enter right after typing (send a message, run a search). Long text is pasted ' +
-      'automatically. Returns a fresh screenshot.',
+      'Type text into the focused field (supports Unicode/newlines); pass x,y to click the field first. ' +
+      'clear:true replaces existing text, submit:true presses Enter. Long text is pasted automatically. ' +
+      'Returns a fresh screenshot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -127,10 +121,9 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'key',
     description:
-      'Press a key, shortcut or short key sequence, e.g. "enter", "ctrl+s", "alt+tab", "esc", "f5", "ctrl+shift+t", ' +
-      '"ctrl+l", "alt+f4", "ctrl+a". Set repeat to press it several times (e.g. combo "down", repeat: 3). For a sequence in ' +
-      'one call use a comma: "ctrl+a, delete" or "down, down, enter". Give a short "target" describing what it ' +
-      'affects when relevant (e.g. "Send message" for Enter in a chat box). Returns a fresh screenshot after the UI settles.',
+      'Press a key, shortcut or comma-separated sequence, e.g. "enter", "ctrl+s", "ctrl+l", "alt+tab", ' +
+      '"ctrl+a, delete". repeat presses it several times. Optional "target" describes what it affects. ' +
+      'Returns a fresh screenshot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -145,12 +138,9 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'draw',
     description:
-      'Draw with the mouse on screen (Paint, a whiteboard, a canvas app, etc.). Pass one or more shapes in pixel ' +
-      'coordinates of the most recent screenshot, drawn in order in one smooth motion: "stroke" (freehand path ' +
-      'through points, smoothed into curves), "line" (two points), "rect" or "ellipse" (a bounding box x,y,w,h), ' +
-      'and "text" (a short on-screen label shown near x,y while drawing — not painted into the canvas). Select the ' +
-      'right drawing tool in the app first (e.g. click the brush). To paint a picture in Paint, use paint instead. ' +
-      'Returns a fresh screenshot.',
+      'Draw with the mouse in a drawing app using latest-screenshot pixels. Shapes in order: "stroke" (freehand ' +
+      'smoothed path), "line", "rect"/"ellipse" (x,y,w,h), "text" (label shown near x,y, not painted). Select ' +
+      'the tool/brush/color in the app first. For a picture in Paint, use paint instead. Returns a fresh screenshot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -190,18 +180,14 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'paint',
     description:
-      'Paint a full-color picture in Paint (or the current drawing canvas) from a small picture script. OpenSee ' +
-      'renders the shapes to a crisp colored image IN CODE and pastes it into Paint, so you never click colors ' +
-      'or brush sizes. Use this for ANY picture or scene (a dragon, a spaceship, a castle, a dog…): write all ' +
-      'shapes in ONE call in 0..1 unit coordinates (x=0 is left edge, x=1 is right edge, y=0 is top, y=1 is bottom). ' +
-      'Order matters: background first, then big shapes, then details. Colors: hex ("#e03131") or names (red, green, ' +
-      'blue, skyblue, yellow, orange, purple, pink, brown, tan, gray, black, white…). Draw the background with ' +
-      '"background" or a "gradient" {top, bottom}. Shapes: "rect" (x,y,w,h), "ellipse" (x,y,w,h or cx,cy,rx,ry), ' +
-      '"circle" (cx,cy,r), "polygon" (points + fill), "stroke"/"path" (points + stroke + width), "line" ' +
-      '(x1,y1,x2,y2), "arc" (cx,cy,r or rx,ry + from,to in degrees, 0=right, 90=down). Each shape takes fill, ' +
-      'stroke (outline color), width (outline thickness as a fraction of the short side, default 0.012) and alpha ' +
-      '(0..1). "color" sets fill for closed shapes and stroke for lines. It opens Paint and finds its canvas by ' +
-      'itself. Returns a fresh screenshot.',
+      'Render a full-color picture IN CODE and paste it into Paint — no clicking colors or brush sizes. Use for ' +
+      'ANY picture or scene. Write all shapes in ONE call in 0..1 coordinates (0,0 top-left; 1,1 bottom-right), ' +
+      'background first, then big shapes, then details. Colors: hex or names (red, blue, skyblue, yellow, ' +
+      'orange, purple, pink, brown, tan, gray, black, white…). "background" or "gradient" {top,bottom} sets the ' +
+      'backdrop. Shapes: "rect" (x,y,w,h), "ellipse" (x,y,w,h or cx,cy,rx,ry), "circle" (cx,cy,r), "polygon" ' +
+      '(points), "stroke"/"path" (points), "line" (x1,y1,x2,y2), "arc" (cx,cy,r/rx,ry + from,to degrees, ' +
+      '0=right, 90=down). Shape options: fill, stroke, width (fraction of short side, default 0.012), alpha ' +
+      '(0..1), color (fill for closed shapes, stroke for lines). Opens Paint and finds its canvas automatically.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -270,12 +256,10 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'annotate',
     description:
-      'Draw ink annotations OVER the user\'s screen for the user to see: circle a control, point an arrow at something, ' +
-      'box a region, write a short caption, or number steps. The marks float above every app, never block the mouse or ' +
-      'keyboard, and are hidden from your own screenshots. Coordinates are pixels of the most recent screenshot. By ' +
-      'default shapes are added to the annotations already shown; clear:true removes them all, and clear:true or ' +
-      'replace:true with shapes replaces everything with just these. Marks stay on screen until cleared, replaced, or ' +
-      'a new task starts. Returns immediately with no screenshot. Use draw instead to paint inside a drawing app.',
+      'Draw ink OVER the user\'s screen: circle, arrow, box, caption or numbered marker. Marks float above every ' +
+      'app, never block input, and are hidden from screenshots. Coordinates are latest-screenshot pixels. Shapes ' +
+      'add by default; clear:true removes all, replace:true (or clear:true with shapes) redraws. Marks stay until ' +
+      'cleared, replaced, or a new task starts. Returns immediately, no screenshot. Use draw inside a drawing app.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -348,11 +332,9 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'open',
     description:
-      'The right way to open any app, file, folder or URL on the computer. Pass a plain name ("Chrome", ' +
-      '"Calculator", "Paint", "Notepad", "Settings", "Task Manager", "Spotify"), a URL ("https://example.com" ' +
-      'or "example.com"), or a full path ("C:\\\\Users\\\\me\\\\Documents\\\\report.pdf"). It resolves Start Menu ' +
-      'shortcuts, Store/UWP apps and common app aliases by itself, launches the app, and waits for its window ' +
-      'to appear before returning a fresh screenshot. Never use the Run dialog or press Win+R to open apps.',
+      'Open any app, file, folder or URL: plain name ("Chrome", "Calculator", "Paint", "Notepad"), URL or full ' +
+      'path. Resolves Start Menu shortcuts, Store/UWP apps and aliases, launches, waits for the window, and ' +
+      'returns a fresh screenshot. Never use the Run dialog or press Win+R to open apps.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -365,9 +347,8 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'batch',
     description:
-      'Run several actions in ONE call as an ordered JSON list. Use it to batch predictable steps (for example: ' +
-      'click a field, type text, press enter) without extra model turns. Only the final action returns a screenshot. ' +
-      'Each step is {"tool": "click|drag|scroll|type|key|draw|open|wait", "args": { ...same args as that tool... }}.',
+      'Run predictable steps in ONE call as an ordered JSON list, without extra model turns. Only the last ' +
+      'action returns a screenshot. Each step: {"tool": "click|drag|scroll|type|key|draw|open|wait", "args": {...}}.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -402,9 +383,8 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'ask',
     description:
-      'Ask the human user a question and wait for their answer. Use this when something is ambiguous, when you ' +
-      'need information only the user has (login, verification code, which option to choose), or before doing ' +
-      'something you are unsure about. Provide short options when a multiple-choice answer fits.',
+      'Ask the user a question and wait for their answer when something is ambiguous or needs information only ' +
+      'they have (login, verification code, choice). Provide short options for multiple-choice answers.',
     inputSchema: {
       type: 'object',
       properties: {
