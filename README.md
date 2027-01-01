@@ -4,14 +4,41 @@ A fast, minimalist Windows desktop agent overlay: **See it. Say it. Done.**
 
 openSee watches your screen, understands plain-language tasks, and acts on your desktop — clicking, typing, scrolling, drawing, opening apps and the web — while staying out of the way as a lightweight always-on-top overlay.
 
-## Download
+## Setup
 
-Get the Windows `.exe` from the [releases page](https://github.com/Oliprg3/openSee/releases/latest):
+openSee runs from source. You need Windows 10/11 (x64), Node.js 20+ and npm, PowerShell, and the .NET Framework `csc.exe` (it ships with Windows).
 
-- [OpenSee-Setup-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/OpenSee-Setup-1.0.0.exe) — installer. It adds the OpenSee shortcut to the Start menu and the desktop.
-- [OpenSee-Portable-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/OpenSee-Portable-1.0.0.exe) — portable build. Runs without an install.
+```powershell
+git clone https://github.com/Oliprg3/openSee.git
+cd openSee
+npm install
+npm run build:helper
+npm start
+```
 
-The build is not code-signed. If Windows SmartScreen warns you, choose **More info > Run anyway**.
+`npm run build:helper` compiles the C# desktop helper. `npm start` builds the app and opens it.
+
+### Connect a model
+
+On the first launch, open **Settings** and pick one engine:
+
+- **Direct engine** — **Settings > Models & Providers**, then add a provider. Enter its base URL (for example `https://api.openai.com/v1` or `https://api.anthropic.com`) and your API key. Then pick a model.
+- **OpenCode engine** (default) — install the OpenCode command line: `npm i -g opencode-ai`. Then pick a model in **Settings > OpenCode**.
+
+### Use it
+
+- `Ctrl+Shift+Space` — open or close the overlay.
+- Type a task in the overlay. Choose **Act**, **Dry run** or **Guide**.
+- `Ctrl+Alt+V` — start or stop voice input.
+- `Ctrl+Shift+Q` — quit openSee.
+
+### Build your own `.exe` (optional)
+
+```powershell
+npm run dist
+```
+
+The installer and the portable build go into `release/`. The build is not code-signed. If Windows SmartScreen warns you, choose **More info > Run anyway**.
 
 ## Features
 
@@ -30,16 +57,6 @@ The build is not code-signed. If Windows SmartScreen warns you, choose **More in
 - Node.js 20+ and npm
 - .NET Framework `csc.exe` (ships with Windows) to build the desktop helper
 - PowerShell (for the helper build script)
-
-## Setup from source
-
-To run from source instead of the `.exe`:
-
-```powershell
-npm install
-npm run build:helper   # compiles helper/Desktop.cs -> resources/bin/openSee.Desktop.exe
-npm start              # builds everything and launches Electron
-```
 
 ## Scripts
 
