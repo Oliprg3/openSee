@@ -2323,3 +2323,69 @@ html[data-route='settings'] body {
 .side {
   background: var(--surface-2);
 }
+
+/* ==========================================================================
+   Compact top bar — slimmer, smaller bar and panel (geometry mirrors
+   BAR_HIT / PANEL_HIT in main/windows.ts: 540px wide, centred in 720px).
+   ========================================================================== */
+.barSkin, .panelSkin { border-radius: 14px; }
+.shell.barOpen .barSkin,
+.shell.expanded .barSkin {
+  left: 90px;
+  width: 540px;
+  height: 42px;
+  border-radius: 14px 14px 0 0;
+}
+.shell.expanded .panelSkin {
+  left: 90px;
+  width: 540px;
+  height: 634px;
+}
+.shell.expanded .hdr,
+.shell.barOpen .hdr {
+  left: 90px;
+  right: 90px;
+  height: 42px;
+  padding: 0 8px 0 10px;
+  gap: 8px;
+}
+.shell.expanded .bodyGrid {
+  left: 90px;
+  top: 42px;
+  width: 540px;
+}
+.shell.barOpen .hdrMain, .shell.expanded .hdrMain { gap: 8px; }
+.shell.barOpen .hdrRight, .shell.expanded .hdrRight { gap: 3px; }
+.shell.barOpen .pillInput, .shell.expanded .pillInput {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.shell.barOpen .hdrTitle, .shell.expanded .hdrTitle { font-size: 12px; gap: 5px; }
+.shell.barOpen .hdrSub, .shell.expanded .hdrSub { font-size: 10.5px; margin-top: 0; }
+.shell.barOpen .iconBtn, .shell.expanded .iconBtn,
+.shell.barOpen .pillQuit, .shell.expanded .pillQuit {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+.shell.barOpen .liveBtn, .shell.expanded .liveBtn {
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 10.5px;
+  border-radius: 999px;
+}
+.shell.barOpen .liveDot, .shell.expanded .liveDot { width: 5px; height: 5px; }
+.shell.barOpen .themeToggle, .shell.expanded .themeToggle {
+  width: 40px;
+  height: 20px;
+  padding: 1px;
+}
+.shell.barOpen .themeSide, .shell.expanded .themeSide { width: 16px; height: 16px; }
+.shell.barOpen .pillRiskBtns .btnSm, .shell.expanded .pillRiskBtns .btnSm {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
