@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatRequest, ChatResponse, LlmMessage, ResolvedProvider } from '../src/main/providers';
 
@@ -785,6 +786,74 @@ describe('Runner: follow-up sessions', () => {
     expect(helper.callsOf('open')[0].args).toEqual({
       target: 'https://www.google.com/search?q=openSee%20latency',
     });
+  });
+
+  it('paints a known scene in Paint on the local fast path without calling a model', async () => {
+    const { runner, helper } = makeHarness({}, {
+      observe: (h) => {
+        h.canvas = async () => ({ found: true, x: 120, y: 160, w: 800, h: 600 });
+      },
+    });
+    runners.push(runner);
+    runner.start('open paint and draw a house', 'act');
+    await waitFor(() => !runner.isActive());
+    expect(runner.run.status).toBe('done');
+    expect(runner.run.summary).toBe('Opened Paint and painted a house.');
+    expect(chatMock).not.toHaveBeenCalled();
+    expect(helper.callsOf('open')[0].args).toEqual({ target: 'Paint' });
+    const draws = helper.callsOf('draw');
+    expect(draws).toHaveLength(1);
+    const shapes = (draws[0].args as { shapes: unknown[] }).shapes;
+    expect(shapes.length).toBeGreaterThan(10);
+  });
+
+  it('pastes a full-color picture into Paint through the clipboard on the fast path', async () => {
+    let pastedHeader = '';
+    let pastedPath = '';
+    let fileExisted = false;
+    const { runner, helper } = makeHarness({}, {
+      observe: (h) => {
+        h.canvas = async () => ({ found: true, x: 120, y: 160, w: 800, h: 600 });
+        h.clipboardImage = async (args) => {
+          pastedPath = args.path;
+          fileExisted = existsSync(args.path);
+          pastedHeader = readFileSync(args.path).toString('ascii', 0, 2);
+          return { ok: true };
+        };
+      },
+    });
+    runners.push(runner);
+    runner.start('open paint and draw a house', 'act');
+    await waitFor(() => !runner.isActive());
+    expect(runner.run.status).toBe('done');
+    expect(runner.run.summary).toBe('Opened Paint and painted a house.');
+    expect(chatMock).not.toHaveBeenCalled();
+    expect(fileExisted).toBe(true);
+    expect(pastedHeader).toBe('BM');
+    expect(helper.callsOf('draw')).toHaveLength(0);
+    expect(helper.callsOf('key').map((c) => (c.args as { vks: number[] }).vks)).toEqual([
+      [0x11, 0x56],
+      [0x0d],
+      [0x11, 0x44],
+    ]);
+    // The temporary BMP file is removed after the paste.
+    expect(pastedPath).toContain('opensee-paint-');
+    expect(existsSync(pastedPath)).toBe(false);
+  });
+
+  it('falls back to the AI engine when Paint has no detectable canvas', async () => {
+    const { runner, helper } = makeHarness({}, {
+      observe: (h) => {
+        h.canvas = async () => ({ found: false, x: 0, y: 0, w: 0, h: 0 });
+      },
+    });
+    runners.push(runner);
+    const sent: ChatRequest[] = [];
+    onceSent(sent, finishCall('f1', 'Painted with the model.'));
+    runner.start('draw a house in Paint', 'act');
+    await waitFor(() => !runner.isActive());
+    expect(sent).toHaveLength(1);
+    expect(helper.callsOf('draw')).toHaveLength(0);
   });
 
   it('stores an empty conversation after a fast-path run so the next task starts clean', async () => {

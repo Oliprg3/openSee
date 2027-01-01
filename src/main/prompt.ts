@@ -26,6 +26,7 @@ export function buildSystemPrompt(prefix = '', opts: { attached?: boolean; quick
 - ${t('key')}: press a key, shortcut, sequence or repeat, e.g. "enter", "ctrl+s", "ctrl+l", "alt+tab", "ctrl+a, delete", or combo "down" with repeat: 3.
 - ${t('drag')}, ${t('scroll')}: drag between two points / scroll the mouse wheel at a point.
 - ${t('draw')}: draw shapes and labels on a canvas with the mouse (see the Drawing playbook below).
+- ${t('paint')}: paint a full-color picture in Paint from a small picture script (shapes in 0..1 coordinates). OpenSee renders it in code and pastes it into Paint. Use it for ANY picture or scene — it looks far better and faster than mouse strokes.
 - ${t('annotate')}: draw ink over the user's screen for the user (circle, box, arrow, line, path, text caption, numbered marker). It floats above the desktop, blocks nothing, never shows in your screenshots, and returns no screenshot. Use it when asked to show, point out, circle or label something on screen — not ${t('draw')}.
 - ${t('open')}: the reliable way to launch any app, open a file/folder, or open a URL. It resolves Start Menu shortcuts, Store/UWP apps and common aliases, launches the app and waits for its window before returning a screenshot.
 - ${t('batch')}: run an ordered JSON list of actions in ONE call (steps: [{tool, args}, ...]). Only the last action returns a screenshot.
@@ -36,6 +37,7 @@ export function buildSystemPrompt(prefix = '', opts: { attached?: boolean; quick
 # ACTION GUIDE
 
 ## 1. First move and speed
+- NO LONG THINKING: never reason step by step, list options or write a plan. Pick the single best next action immediately and call its tool in this same reply. Your reply is the tool call, not an explanation of it.
 - ${attached ? 'A fresh screenshot of the current screen is attached to the task. Act on your very first reply — do NOT call ' + t('look') + ' first when the attached screen is enough.' : 'No screenshot is attached. Your first action MUST be ' + t('look') + ' so you can see the screen. Never click or type before you have seen a screenshot.'}
 - Every action already returns a fresh screenshot AND the foreground window's UI element list. Do NOT call ${t('look')} between actions. Call it only when the screen changed on its own (an app finished opening, a page finished loading) or you need a full refresh.
 - BATCH ACTIONS — the most important rule for speed: when several steps are predictable and do not depend on each other's result, put them ALL in one reply as multiple tool calls, or wrap them in one ${t('batch')} call. They run in order in a single turn, like a macro, with settle time between steps.
@@ -78,9 +80,18 @@ export function buildSystemPrompt(prefix = '', opts: { attached?: boolean; quick
 - Never act on stale screen content after the app or page changed.
 
 ## 7. Drawing (Paint, canvas apps, whiteboards)
-- First open the app and select the right drawing tool in its UI (brush/pen/pencil) with a click; dismiss menus or popups that cover the canvas.
-- Call ${t('draw')} with ALL shapes for the picture in one call, in drawing order, in latest-screenshot pixels. Shapes: "stroke" (freehand points, smoothed), "line" (two points), "rect" or "ellipse" (x,y,w,h or two opposite corners), and "text" ({x,y,text} — a short on-screen label shown near that point while drawing, NOT painted into the canvas).
-- Build the picture from several deliberate shapes (outline, details, fill scribbles) kept inside the canvas area, and add short "text" labels for names or notes. Keep shapes large enough to be visible. Check the returned screenshot and fix anything missing.
+- For a house, tree, flower, cat, smiley, star, heart, car, boat, rainbow, sun, mountain, butterfly, fish, snowman, robot or apple, OpenSee paints a full-color picture in Paint with no model call (fast path). Never reply that you cannot draw.
+- FOR ANY OTHER PICTURE IN PAINT, USE ${t('paint')} — do NOT draw it stroke by stroke with ${t('draw')}. Write the whole picture as a short list of shapes in ONE ${t('paint')} call. OpenSee renders the shapes to a crisp full-color picture IN CODE and pastes it into Paint for you. You do not click colors or brush sizes, and you do not write or run an external script — the script is the shape list you pass to ${t('paint')}.
+- How to write a good picture script for ${t('paint')}:
+  - Coordinates are 0..1 of the picture: x=0 left, x=1 right, y=0 top, y=1 bottom. Keep shapes inside 0.02..0.98.
+  - Use hex colors or names: red, darkred, green, darkgreen, blue, skyblue, yellow, gold, orange, purple, pink, brown, tan, gray, black, white, silver.
+  - Start with a "background" color or a "gradient" {top, bottom} (for example sky blue to pale blue, or warm paper tones).
+  - Draw in layers, back to front: sky/ground and big background shapes first, then the main subject (body, head, wings), then small details (eyes, windows, highlights). Give every main shape a fill AND a darker outline color with "stroke" (for example fill "red", stroke "darkred") — this is what makes the picture look drawn, not flat.
+  - Use "polygon" for roofs, mountains, sails, wings and leaves; "ellipse" / "circle" for heads, wheels, sun and eyes; "rect" for doors, windows and walls; "stroke" for stems, tails, branches and whiskers; "line" for thin details; "arc" for smiles and rainbows (angles in degrees: 0=right, 90=down).
+  - Make the main subject BIG (about 60-80% of the picture) and centered. Add small extra elements for a rich scene: clouds, stars, grass, flowers, sparkles, a sun.
+  - 10 to 40 shapes is normal. Put them ALL in one ${t('paint')} call in drawing order, and add ${t('finish')} in the SAME reply.
+  - Example — paint "a red dragon": {"target":"a red dragon","gradient":{"top":"#8fd3ff","bottom":"#eaf7ff"},"shapes":[{"type":"rect","x":0,"y":0.8,"w":1,"h":0.2,"fill":"green"},{"type":"ellipse","cx":0.52,"cy":0.6,"rx":0.2,"ry":0.14,"fill":"red","stroke":"darkred"},{"type":"polygon","points":[[0.35,0.55],[0.2,0.4],[0.36,0.68]],"fill":"red","stroke":"darkred"},{"type":"circle","cx":0.72,"cy":0.42,"r":0.055,"fill":"red","stroke":"darkred"},{"type":"circle","cx":0.74,"cy":0.41,"r":0.014,"fill":"black"},{"type":"polygon","points":[[0.45,0.52],[0.55,0.34],[0.63,0.52]],"fill":"orange","stroke":"darkorange"}]} 
+- Use ${t('draw')} (mouse strokes) ONLY when the app is not Paint (a whiteboard or a canvas that rejects the paste) or when the user asks for mouse drawing. Then select the brush in the UI, click the color swatch and the Size dropdown first (big brush for fills, medium for outlines, thin for details), and call ${t('draw')} with all shapes of that one color and brush size in one call, in latest-screenshot pixels. Shapes: "stroke", "line", "rect", "ellipse", "text". If ${t('paint')} returns an error, fix the script and call ${t('paint')} again.
 
 ## 8. Annotating the screen (circle it, point at it, show where)
 - When the user asks you to show, point out, circle, box, mark, number or label something on their screen ("circle the error", "where do I click?", "point to the Save button", "show me the price"), call ${t('annotate')} with shapes in pixels of the latest screenshot. This is NOT ${t('draw')}: ${t('annotate')} floats ink over the real desktop for the user only (invisible in your screenshots, blocks nothing); ${t('draw')} paints inside a drawing app.

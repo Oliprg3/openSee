@@ -1,6 +1,8 @@
 // Runner: owns one task run end to end. Implements ToolRun (for executeTool), DirectEngineCtx and
 // OpenCodeEngineCtx. Handles pause/resume/stop, ask-the-user, risk approval, hands-off watchdog,
 // guide highlights, history, ring state and live state updates. No Electron imports (testable).
+import { unlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   buildInkShapes,
@@ -41,6 +43,8 @@ import {
   type DirectEngineCtx,
 } from './engine/direct';
 import { isQuickCommsTask, planFastTask, taskComplexity, type FastAction } from './engine/fastpath';
+import { buildPaintShapes, PAINT_SCENE_LABELS, parsePaintTask, type PaintSceneName } from './engine/paint';
+import { buildPaintBmp } from './engine/paintArt';
 import { resolveOpenCode, runOpenCodeEngine } from './engine/opencode';
 import type { HelperLike } from './helper';
 import { buildSystemPrompt } from './prompt';
@@ -353,6 +357,24 @@ export class Runner implements ToolRun, DirectEngineCtx {
     try {
       // Deterministic local execution first: simple tasks need no AI call at all.
       if (mode === 'act' && this.settings.fastPath !== false) {
+        // "Open Paint and draw a house": open Paint, find its canvas, paint the scene with mouse strokes.
+        const scene = parsePaintTask(task);
+        if (scene) {
+          const painted = await this.runPaint(scene);
+          if (painted !== null) {
+            engineText = painted;
+            this.session = {
+              engine,
+              providerId: provider?.id || '',
+              model: configuredModel,
+              lastTask: task,
+              lastSummary: painted || 'Done.',
+              messages: [],
+            };
+            this.finalize(engineText);
+            return;
+          }
+        }
         const plan = planFastTask(task);
         if (plan) {
           const fastText = await this.runFastPath(plan);
@@ -509,6 +531,113 @@ export class Runner implements ToolRun, DirectEngineCtx {
 
   private applyFastFinish(summary: string): void {
     this.finish(summary, 'done');
+  }
+
+  /**
+   * Paint a known scene in Paint with no model call: open Paint, wait for its window, find the
+   * white canvas, then send all the mouse strokes in one draw call. Returns the summary text, or
+   * null when Paint or its canvas was not found (the AI engine then takes over).
+   */
+  private async runPaint(scene: PaintSceneName): Promise<string | null> {
+    const canvasFn = this.helper.canvas;
+    if (typeof canvasFn !== 'function') return null;
+    try {
+      await this.helper.open({ target: 'Paint' });
+    } catch {
+      return null;
+    }
+    // Wait for Paint's window to come to the front.
+    const deadline = Date.now() + 5000;
+    let isPaint = false;
+    while (Date.now() < deadline) {
+      if (this.isStopped()) return '';
+      const fg = await this.foregroundKey();
+      if (/paint/i.test(fg)) {
+        isPaint = true;
+        break;
+      }
+      await sleep(40);
+    }
+    if (!isPaint) return null;
+    this.addStep({ type: 'info', title: 'Fast path — painting in Paint, no AI call', status: 'ok' });
+    // Let the window finish drawing, then find the canvas (retry briefly while it loads).
+    let rect: { found: boolean; x: number; y: number; w: number; h: number } | null = null;
+    for (let i = 0; i < 4; i++) {
+      await sleep(i === 0 ? 260 : 180);
+      if (this.isStopped()) return '';
+      try {
+        const c = await canvasFn.call(this.helper);
+        if (c && c.found && c.w >= 120 && c.h >= 120) {
+          rect = c;
+          break;
+        }
+      } catch {
+        /* try again */
+      }
+    }
+    if (!rect) return null;
+    // Preferred: render a full-color picture, put it on the clipboard and paste it into Paint.
+    if (typeof this.helper.clipboardImage === 'function') {
+      let tmp = '';
+      try {
+        let iw = Math.max(160, Math.min(1400, rect.w));
+        let ih = Math.round((iw * 3) / 4);
+        if (ih > rect.h) {
+          ih = Math.max(120, rect.h);
+          iw = Math.round((ih * 4) / 3);
+        }
+        const bmp = buildPaintBmp(scene, iw, ih);
+        tmp = path.join(os.tmpdir(), `opensee-paint-${process.pid}-${Date.now().toString(36)}.bmp`);
+        writeFileSync(tmp, bmp);
+        await this.helper.clipboardImage({ path: tmp });
+        // Click the canvas so Paint has focus, then paste, accept any enlarge prompt, and deselect.
+        await this.helper.click({
+          x: Math.round(rect.x + rect.w / 2),
+          y: Math.round(rect.y + rect.h / 2),
+          button: 'left',
+          clicks: 1,
+        });
+        await sleep(60);
+        await this.helper.key({ vks: [0x11, 0x56] });
+        await sleep(500);
+        await this.helper.key({ vks: [0x0d] });
+        await sleep(120);
+        await this.helper.key({ vks: [0x11, 0x44] });
+        await sleep(80);
+        if (this.isStopped()) return '';
+        const pasted = `Opened Paint and painted ${PAINT_SCENE_LABELS[scene]}.`;
+        this.addStep({
+          type: 'tool',
+          title: `Painted ${PAINT_SCENE_LABELS[scene]} in Paint`,
+          detail: `Full-color picture, ${iw}×${ih}`,
+          status: 'ok',
+        });
+        if (!this.finishInfo) this.applyFastFinish(pasted);
+        return pasted;
+      } catch {
+        /* fall back to mouse strokes below */
+      } finally {
+        if (tmp) {
+          try {
+            unlinkSync(tmp);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+    const shapes = buildPaintShapes(scene, rect);
+    if (!shapes.length) return null;
+    try {
+      await this.helper.draw({ shapes });
+    } catch {
+      return null;
+    }
+    if (this.isStopped()) return '';
+    const summary = `Opened Paint and painted ${PAINT_SCENE_LABELS[scene]}.`;
+    this.addStep({ type: 'tool', title: `Painted ${PAINT_SCENE_LABELS[scene]} in Paint`, detail: `${shapes.length} strokes`, status: 'ok' });
+    if (!this.finishInfo) this.applyFastFinish(summary);
+    return summary;
   }
 
   private describeFastAction(a: FastAction): string {
@@ -1281,6 +1410,24 @@ export class Runner implements ToolRun, DirectEngineCtx {
           await before();
           return h.open(a);
         }),
+      ...(typeof h.canvas === 'function'
+        ? {
+            canvas: () =>
+              timed('observeMs', async () => {
+                await before();
+                return h.canvas!();
+              }),
+          }
+        : {}),
+      ...(typeof h.clipboardImage === 'function'
+        ? {
+            clipboardImage: (a: { path: string }) =>
+              timed('actionMs', async () => {
+                await before();
+                return h.clipboardImage!(a);
+              }),
+          }
+        : {}),
       dispose: () => {
         /* the runner does not own the helper's lifetime */
       },

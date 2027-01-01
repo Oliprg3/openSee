@@ -149,7 +149,8 @@ export const TOOL_DEFS: ToolDef[] = [
       'coordinates of the most recent screenshot, drawn in order in one smooth motion: "stroke" (freehand path ' +
       'through points, smoothed into curves), "line" (two points), "rect" or "ellipse" (a bounding box x,y,w,h), ' +
       'and "text" (a short on-screen label shown near x,y while drawing — not painted into the canvas). Select the ' +
-      'right drawing tool in the app first (e.g. click the brush). Returns a fresh screenshot.',
+      'right drawing tool in the app first (e.g. click the brush). To paint a picture in Paint, use paint instead. ' +
+      'Returns a fresh screenshot.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -181,6 +182,86 @@ export const TOOL_DEFS: ToolDef[] = [
           },
         },
         target: { type: 'string', description: 'Short description of what is being drawn.' },
+      },
+      required: ['shapes'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'paint',
+    description:
+      'Paint a full-color picture in Paint (or the current drawing canvas) from a small picture script. OpenSee ' +
+      'renders the shapes to a crisp colored image IN CODE and pastes it into Paint, so you never click colors ' +
+      'or brush sizes. Use this for ANY picture or scene (a dragon, a spaceship, a castle, a dog…): write all ' +
+      'shapes in ONE call in 0..1 unit coordinates (x=0 is left edge, x=1 is right edge, y=0 is top, y=1 is bottom). ' +
+      'Order matters: background first, then big shapes, then details. Colors: hex ("#e03131") or names (red, green, ' +
+      'blue, skyblue, yellow, orange, purple, pink, brown, tan, gray, black, white…). Draw the background with ' +
+      '"background" or a "gradient" {top, bottom}. Shapes: "rect" (x,y,w,h), "ellipse" (x,y,w,h or cx,cy,rx,ry), ' +
+      '"circle" (cx,cy,r), "polygon" (points + fill), "stroke"/"path" (points + stroke + width), "line" ' +
+      '(x1,y1,x2,y2), "arc" (cx,cy,r or rx,ry + from,to in degrees, 0=right, 90=down). Each shape takes fill, ' +
+      'stroke (outline color), width (outline thickness as a fraction of the short side, default 0.012) and alpha ' +
+      '(0..1). "color" sets fill for closed shapes and stroke for lines. It opens Paint and finds its canvas by ' +
+      'itself. Returns a fresh screenshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        background: { type: 'string', description: 'Background color (hex or name). Default white.' },
+        gradient: {
+          description: 'Background vertical gradient: {top: "#8fd3ff", bottom: "#eaf7ff"} or [top, bottom].',
+          oneOf: [
+            { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 2 },
+            {
+              type: 'object',
+              properties: { top: { type: 'string' }, bottom: { type: 'string' } },
+              required: ['top', 'bottom'],
+              additionalProperties: false,
+            },
+          ],
+        },
+        shapes: {
+          type: 'array',
+          description:
+            'Picture shapes in drawing order, in 0..1 unit coordinates. Example: {"type":"polygon","points":[[0.2,0.8],[0.5,0.2],[0.8,0.8]],"fill":"red","stroke":"darkred"}.',
+          items: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['rect', 'ellipse', 'circle', 'polygon', 'stroke', 'path', 'line', 'arc'] },
+              x: { type: 'number' },
+              y: { type: 'number' },
+              w: { type: 'number' },
+              h: { type: 'number' },
+              cx: { type: 'number' },
+              cy: { type: 'number' },
+              r: { type: 'number', description: 'circle: radius as a fraction of the width. arc: radius.' },
+              rx: { type: 'number' },
+              ry: { type: 'number' },
+              x1: { type: 'number' },
+              y1: { type: 'number' },
+              x2: { type: 'number' },
+              y2: { type: 'number' },
+              points: {
+                type: 'array',
+                description: 'polygon/stroke/path: points as [x,y] pairs or {x,y} objects, in 0..1 units.',
+                items: {
+                  oneOf: [
+                    { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
+                    { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+                  ],
+                },
+              },
+              from: { type: 'number', description: 'arc start angle in degrees (0 = right, 90 = down).' },
+              to: { type: 'number', description: 'arc end angle in degrees.' },
+              fill: { type: 'string', description: 'Fill color (hex or name).' },
+              stroke: { type: 'string', description: 'Outline / line color (hex or name).' },
+              color: { type: 'string', description: 'Fill for closed shapes, stroke for lines and strokes.' },
+              width: { type: 'number', description: 'Outline or stroke thickness as a fraction of the short side (default 0.012).' },
+              alpha: { type: 'number', description: 'Opacity 0..1 (default 1).' },
+              closed: { type: 'boolean', description: 'polygon/stroke: close the path back to its start.' },
+            },
+            required: ['type'],
+          },
+        },
+        target: { type: 'string', description: 'What the picture shows, e.g. "a red dragon".' },
       },
       required: ['shapes'],
       additionalProperties: false,
@@ -361,7 +442,7 @@ export const TOOL_DEFS: ToolDef[] = [
 ];
 
 export const TOOL_NAMES = TOOL_DEFS.map((t) => t.name);
-export const MUTATING_TOOLS = new Set(['click', 'drag', 'scroll', 'type', 'key', 'draw', 'open']);
+export const MUTATING_TOOLS = new Set(['click', 'drag', 'scroll', 'type', 'key', 'draw', 'paint', 'open']);
 export const OPENCODE_TOOL_PREFIX = 'mcp__opensee__';
 
 /** Normalize OpenCode's MCP tool naming (mcp__opensee__look) back to the raw tool name (look). */

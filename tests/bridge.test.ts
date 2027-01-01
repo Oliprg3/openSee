@@ -235,6 +235,7 @@ describe('MCP stdio server ↔ Bridge', () => {
       'type',
       'key',
       'draw',
+      'paint',
       'annotate',
       'open',
       'batch',

@@ -72,6 +72,8 @@ namespace OpenSee
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref POINT pt);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder sb, int max);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hwnd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder sb, int max);
@@ -556,6 +558,8 @@ namespace OpenSee
                 case "type": return TypeText(args);
                 case "key": return KeyCombo(args);
                 case "draw": return Draw(args);
+                case "canvas": return Canvas(args);
+                case "clipboardImage": return ClipboardImage(args);
                 case "open": return OpenTarget(args);
                 default: throw new Exception("Unknown command: " + cmd);
             }
@@ -1538,6 +1542,101 @@ namespace OpenSee
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["paths"] = paths; res["labels"] = labels; res["ms"] = (int)sw.ElapsedMilliseconds;
             return res;
+        }
+
+        // ---------- canvas detection (Paint): largest near-white block inside the foreground window ----------
+
+        private static Dictionary<string, object> Canvas(Dictionary<string, object> args)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["found"] = false; res["x"] = 0; res["y"] = 0; res["w"] = 0; res["h"] = 0;
+            IntPtr hwnd = args.ContainsKey("hwnd") && args["hwnd"] != null
+                ? new IntPtr(Convert.ToInt64(args["hwnd"]))
+                : Native.GetForegroundWindow();
+            if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return res;
+            RECT cr;
+            if (!Native.GetClientRect(hwnd, out cr)) return res;
+            POINT tl = new POINT(); tl.X = 0; tl.Y = 0;
+            if (!Native.ClientToScreen(hwnd, ref tl)) return res;
+            int cw = cr.Right - cr.Left, ch = cr.Bottom - cr.Top;
+            if (cw < 80 || ch < 80) return res;
+            const int STEP = 2;
+            int nCols = (cw + STEP - 1) / STEP, nRows = (ch + STEP - 1) / STEP;
+            int[] colCount = new int[nCols];
+            int[] rowCount = new int[nRows];
+            using (Bitmap bmp = new Bitmap(cw, ch, PixelFormat.Format24bppRgb))
+            {
+                using (Graphics gfx = Graphics.FromImage(bmp))
+                {
+                    gfx.CopyFromScreen(tl.X, tl.Y, 0, 0, new Size(cw, ch), CopyPixelOperation.SourceCopy);
+                }
+                for (int sy = 0; sy < nRows; sy++)
+                {
+                    int y = sy * STEP;
+                    for (int sx = 0; sx < nCols; sx++)
+                    {
+                        int x = sx * STEP;
+                        Color c = bmp.GetPixel(x, y);
+                        if (c.R >= 242 && c.G >= 242 && c.B >= 242) { colCount[sx]++; rowCount[sy]++; }
+                    }
+                }
+            }
+            // A canvas column is mostly white down its height; a canvas row is mostly white across its width.
+            bool[] colOk = new bool[nCols];
+            bool[] rowOk = new bool[nRows];
+            for (int i = 0; i < nCols; i++) colOk[i] = colCount[i] >= nRows * 0.35;
+            for (int i = 0; i < nRows; i++) rowOk[i] = rowCount[i] >= nCols * 0.25;
+            int bx = 0, bw = 0, by = 0, bh = 0;
+            int runStart = -1;
+            for (int i = 0; i <= nCols; i++)
+            {
+                bool on = i < nCols && colOk[i];
+                if (on && runStart < 0) runStart = i;
+                if (!on && runStart >= 0) { if (i - runStart > bw) { bw = i - runStart; bx = runStart; } runStart = -1; }
+            }
+            runStart = -1;
+            for (int i = 0; i <= nRows; i++)
+            {
+                bool on = i < nRows && rowOk[i];
+                if (on && runStart < 0) runStart = i;
+                if (!on && runStart >= 0) { if (i - runStart > bh) { bh = i - runStart; by = runStart; } runStart = -1; }
+            }
+            int px = bx * STEP, py = by * STEP, pw = bw * STEP, ph = bh * STEP;
+            // Keep the detected block inside the window and away from the very edges (window chrome).
+            if (pw < 120 || ph < 120) return res;
+            res["found"] = true;
+            res["x"] = tl.X + px; res["y"] = tl.Y + py; res["w"] = pw; res["h"] = ph;
+            res["screenW"] = cw; res["screenH"] = ch;
+            return res;
+        }
+
+        // ---------- clipboard image (paste a rendered picture into Paint) ----------
+
+        private static Dictionary<string, object> ClipboardImage(Dictionary<string, object> args)
+        {
+            string path = Str(args, "path", "");
+            if (path.Length == 0 || !File.Exists(path)) throw new Exception("Image file not found");
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            using (Bitmap bmp = new Bitmap(path))
+            {
+                int lastErr = 0;
+                for (int i = 0; i < 8; i++)
+                {
+                    try
+                    {
+                        Clipboard.SetImage(bmp);
+                        res["ok"] = true;
+                        res["w"] = bmp.Width; res["h"] = bmp.Height;
+                        return res;
+                    }
+                    catch (Exception ex)
+                    {
+                        lastErr = Marshal.GetHRForException(ex);
+                        Thread.Sleep(60);
+                    }
+                }
+                throw new Exception("Clipboard is busy (0x" + lastErr.ToString("X8") + ")");
+            }
         }
 
         // ---------- launching apps, files, folders and URLs ----------

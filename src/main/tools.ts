@@ -1,5 +1,8 @@
 // Tool executor shared by the direct engine and the MCP bridge (OpenCode engine).
 // Handles Act / Dry run / Guide modes, risk gating, coordinate mapping and screenshots.
+import { unlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describeCombo, parseKeyCombo, splitKeySequence } from '../shared/keys';
 import { parseInkRequest, type InkApplyResult, type InkBatch } from '../shared/ink';
 import { assessActionRisk, confirmAllKey, normalizeTarget } from '../shared/risk';
@@ -7,6 +10,7 @@ import type { RiskAssessment } from '../shared/risk-types';
 import { stripToolPrefix, TOOL_NAMES } from '../shared/tools';
 import type { HelperInfo, ShotInfo, ToolExecResult, UiaElement, UiaResult } from '../shared/types';
 import { errorMessage, isStopError, StopError, type ToolRun } from './tool-run';
+import { buildScriptBmp, countPaintScriptShapes, type PaintScript } from './engine/paintArt';
 import { decideSettle, parseWatchState } from './perception';
 
 const MAX_SHOT_WIDTH = 1024;
@@ -1228,6 +1232,144 @@ async function toolAsk(run: ToolRun, args: Record<string, unknown>): Promise<Too
   return { text: `The user answered: ${answer}` };
 }
 
+type CanvasBox = { found: boolean; x: number; y: number; w: number; h: number };
+
+async function findPaintCanvas(run: ToolRun): Promise<CanvasBox | null> {
+  const canvasFn = run.helper.canvas;
+  if (typeof canvasFn !== 'function') return null;
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) await sleepAbortable(run, 180);
+    if (run.isStopped()) throw new StopError();
+    try {
+      const c = await canvasFn.call(run.helper);
+      if (c && c.found && c.w >= 120 && c.h >= 120) return c;
+    } catch {
+      /* retry */
+    }
+  }
+  return null;
+}
+
+/**
+ * paint: the model writes a picture script (shapes in 0..1 coordinates); code renders it to a
+ * full-color BMP and pastes it into Paint. Opens Paint when its canvas is not found.
+ */
+async function toolPaint(run: ToolRun, args: Record<string, unknown>, opts: ExecuteToolOptions = {}): Promise<ToolExecResult> {
+  const script: PaintScript = {
+    background: args.background,
+    gradient: args.gradient,
+    shapes: Array.isArray(args.shapes) ? args.shapes : [],
+  };
+  const n = countPaintScriptShapes(script);
+  if (!n) {
+    return err(
+      'paint requires shapes: a list like {"type":"rect","x":0,"y":0.75,"w":1,"h":0.25,"fill":"green"} or ' +
+        '{"type":"circle","cx":0.5,"cy":0.4,"r":0.1,"fill":"red","stroke":"darkred"}. ' +
+        'Allowed types: rect, ellipse, circle, polygon, stroke, line, arc. Coordinates are 0..1 of the canvas.',
+    );
+  }
+  const target = normalizeTarget(args.target);
+  const title = `Painted ${target ? shorten(target, 48) : 'a picture'} from a ${n}-shape script`;
+
+  if (run.mode === 'dry') {
+    run.addStep({ type: 'plan', title, detail: `${n} shapes rendered in code`, status: 'planned' });
+    return {
+      text: `Dry run — nothing was executed. Planned step: render a picture from ${n} shapes in code and paste it into Paint. Continue planning, or finish with the plan.`,
+    };
+  }
+  if (run.mode === 'guide') {
+    await run.checkpoint();
+    const point = await resolveGuidePoint(run, { label: `Paint ${shorten(target || 'a picture', 30)}`, topCenter: true });
+    run.highlight(point.physX, point.physY, point.label);
+    run.addStep({ type: 'guide', title: `Highlighted ${shorten(point.label, 50)}`, status: 'ok' });
+    return {
+      text: 'Guide mode — nothing was executed. Tell the user in ONE short sentence to open Paint, then stop and wait.',
+    };
+  }
+
+  if (typeof run.helper.clipboardImage !== 'function' || typeof run.helper.canvas !== 'function') {
+    return err('paint is not available in this build: the desktop helper lacks the Paint canvas or clipboard image command. Use draw instead.');
+  }
+  await run.checkpoint();
+  run.setActivity('Painting the picture in code…');
+  let rect = await findPaintCanvas(run);
+  if (!rect) {
+    await run.checkpoint();
+    try {
+      await run.helper.open({ target: 'Paint' });
+    } catch {
+      /* canvas detection below reports the failure */
+    }
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (run.isStopped()) throw new StopError();
+      try {
+        if (/paint/i.test(fgKey(await run.helper.info()))) break;
+      } catch {
+        /* keep waiting */
+      }
+      await sleepAbortable(run, 40);
+    }
+    await sleepAbortable(run, 220);
+    rect = await findPaintCanvas(run);
+  }
+  if (!rect) {
+    return err('paint could not find a white canvas in Paint. Open Paint, make sure its window is in front, then try again.');
+  }
+  const ratio = Math.max(0.4, Math.min(2.5, rect.w / rect.h));
+  let iw = Math.max(160, Math.min(1400, rect.w));
+  let ih = Math.round(iw / ratio);
+  if (ih > 1400) {
+    ih = 1400;
+    iw = Math.round(ih * ratio);
+  }
+  const bmp = buildScriptBmp(script, iw, ih);
+  let tmp = '';
+  run.markOwnInput();
+  try {
+    tmp = path.join(os.tmpdir(), `opensee-script-${process.pid}-${Date.now().toString(36)}.bmp`);
+    writeFileSync(tmp, bmp);
+    await run.helper.clipboardImage({ path: tmp });
+    // Click the canvas so Paint has focus, then paste, accept any enlarge prompt, and deselect.
+    await run.helper.click({
+      x: Math.round(rect.x + rect.w / 2),
+      y: Math.round(rect.y + rect.h / 2),
+      button: 'left',
+      clicks: 1,
+    });
+    await sleepAbortable(run, 60);
+    await run.helper.key({ vks: [0x11, 0x56] });
+    await sleepAbortable(run, 500);
+    await run.helper.key({ vks: [0x0d] });
+    await sleepAbortable(run, 120);
+    await run.helper.key({ vks: [0x11, 0x44] });
+    await sleepAbortable(run, 80);
+  } catch (e) {
+    if (isStopError(e)) throw e;
+    run.addStep({ type: 'error', title: 'paint failed', detail: errorMessage(e), status: 'error' });
+    return err(`Action failed (${title}): ${errorMessage(e)}`);
+  } finally {
+    run.markOwnInput();
+    if (tmp) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  if (run.isStopped()) return { text: 'Stopped.' };
+  const detail = `${n} shapes, ${iw}×${ih} picture pasted into Paint`;
+  const message = `Painted ${target ? `"${shorten(target, 60)}"` : 'the picture'} in Paint — a full-color picture rendered in code from ${n} shape${n === 1 ? '' : 's'} (${iw}×${ih}).`;
+  if (opts.skipShot) {
+    run.addStep({ type: 'tool', title, detail, status: 'ok' });
+    return { text: `${message} (Done. No screenshot here — a later result in this same batch shows the screen.)` };
+  }
+  const result = await afterAction(run, message);
+  run.addStep({ type: result.isError ? 'error' : 'tool', title, detail, status: result.isError ? 'error' : 'ok' });
+  return result;
+}
+
 function toolFinish(run: ToolRun, args: Record<string, unknown>): ToolExecResult {
   const summary =
     typeof args.summary === 'string' && args.summary.trim() ? args.summary.trim().slice(0, 1500) : 'Done.';
@@ -1273,6 +1415,8 @@ export async function executeTool(
       case 'draw':
       case 'open':
         return await runMutation(run, name, args, opts);
+      case 'paint':
+        return await toolPaint(run, args, opts);
       case 'annotate':
         return await toolAnnotate(run, args);
       case 'batch':

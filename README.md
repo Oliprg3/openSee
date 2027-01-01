@@ -4,6 +4,15 @@ A fast, minimalist Windows desktop agent overlay: **See it. Say it. Done.**
 
 openSee watches your screen, understands plain-language tasks, and acts on your desktop — clicking, typing, scrolling, drawing, opening apps and the web — while staying out of the way as a lightweight always-on-top overlay.
 
+## Download
+
+Get the Windows `.exe` from the [releases page](https://github.com/Oliprg3/openSee/releases/latest):
+
+- [OpenSee-Setup-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/openSee-Setup-1.0.0.exe) — installer. It adds the OpenSee shortcut to the Start menu and the desktop.
+- [OpenSee-Portable-1.0.0.exe](https://github.com/Oliprg3/openSee/releases/download/v1.0.0/openSee-Portable-1.0.0.exe) — portable build. Runs without an install.
+
+The build is not code-signed. If Windows SmartScreen warns you, choose **More info > Run anyway**.
+
 ## Features
 
 - **Two engines** — a built-in Direct engine (any OpenAI-compatible or Anthropic provider) and the OpenCode engine.
@@ -22,7 +31,9 @@ openSee watches your screen, understands plain-language tasks, and acts on your 
 - .NET Framework `csc.exe` (ships with Windows) to build the desktop helper
 - PowerShell (for the helper build script)
 
-## Setup
+## Setup from source
+
+To run from source instead of the `.exe`:
 
 ```powershell
 npm install

@@ -68,6 +68,10 @@ export class FakeHelper implements HelperLike {
   uiaError: Error | null = null;
   /** Optional overlapped command; left undefined so most tests exercise the sequential path. */
   observe?(opts?: ObserveOptions): Promise<ObserveResult>;
+  /** Optional Paint canvas detector (only tests that exercise the paint fast path define it). */
+  canvas?: HelperLike['canvas'];
+  /** Optional clipboard image uploader (paint fast path uses it when defined). */
+  clipboardImage?: HelperLike['clipboardImage'];
   /** Optional background screen monitor (only tests that exercise smart waits define it). */
   watchStart?: HelperLike['watchStart'];
   watchStop?: HelperLike['watchStop'];

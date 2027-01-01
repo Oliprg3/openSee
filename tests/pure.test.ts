@@ -486,7 +486,7 @@ describe('prompts & tool catalog', () => {
       expect(t.description.length).toBeGreaterThan(10);
       expect(t.inputSchema).toMatchObject({ type: 'object' });
     }
-    expect(TOOL_NAMES).toEqual(['look', 'zoom', 'click', 'drag', 'scroll', 'type', 'key', 'draw', 'annotate', 'open', 'batch', 'wait', 'ask', 'finish']);
+    expect(TOOL_NAMES).toEqual(['look', 'zoom', 'click', 'drag', 'scroll', 'type', 'key', 'draw', 'paint', 'annotate', 'open', 'batch', 'wait', 'ask', 'finish']);
   });
 
   it('is a structured action guide that opens apps with the open tool and never Win+R', () => {

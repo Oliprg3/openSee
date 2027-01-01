@@ -7,5 +7,6 @@ resources/bin/
 .cloud-attachments/
 *.log
 *.tsbuildinfo
+freefall/
 .DS_Store
 Thumbs.db

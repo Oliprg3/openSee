@@ -54,6 +54,10 @@ export interface HelperLike {
   type(args: { text: string; clear?: boolean; submit?: boolean; paste?: boolean }): Promise<unknown>;
   key(args: { vks: number[]; repeat?: number; gapMs?: number }): Promise<unknown>;
   draw(args: { shapes: unknown[] }): Promise<unknown>;
+  /** Detect the large white drawing canvas of the foreground window (Paint), in physical screen pixels. */
+  canvas?(): Promise<{ found: boolean; x: number; y: number; w: number; h: number }>;
+  /** Put an image file (BMP/PNG) on the clipboard so it can be pasted into Paint. */
+  clipboardImage?(args: { path: string }): Promise<unknown>;
   /** Background screen-change monitor (optional for fakes): thumbnail sampling with no screenshots. */
   watchStart?(opts?: { intervalMs?: number; cols?: number; rows?: number; threshold?: number }): Promise<{ running?: boolean }>;
   watchStop?(): Promise<{ running?: boolean }>;
@@ -253,6 +257,12 @@ export class HelperClient implements HelperLike {
   }
   draw(args: { shapes: unknown[] }): Promise<unknown> {
     return this.call('draw', args, 30000);
+  }
+  canvas(): Promise<{ found: boolean; x: number; y: number; w: number; h: number }> {
+    return this.call('canvas', {}, 6000);
+  }
+  clipboardImage(args: { path: string }): Promise<unknown> {
+    return this.call('clipboardImage', args, 10000);
   }
   open(args: { target: string }): Promise<unknown> {
     return this.call('open', args, 10000);
