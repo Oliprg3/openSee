@@ -81,7 +81,13 @@ export function globalOpencodeConfigPath(): string {
 export function writeOpencodeConfig(opts: OpenCodeRunOptions): string {
   fs.mkdirSync(opts.workspaceDir, { recursive: true });
   const file = path.join(opts.workspaceDir, 'opencode.json');
-  fs.writeFileSync(file, JSON.stringify(buildOpencodeConfig(opts), null, 2), 'utf8');
+  const content = JSON.stringify(buildOpencodeConfig(opts), null, 2);
+  try {
+    if (fs.readFileSync(file, 'utf8') === content) return file;
+  } catch {
+    /* file does not exist yet */
+  }
+  fs.writeFileSync(file, content, 'utf8');
   return file;
 }
 
@@ -149,8 +155,27 @@ function findOpencodeInDirs(dirs: string[]): string | null {
   return null;
 }
 
-/** Locate the real OpenCode binary. Prefers the native opencode.exe when the command resolves to an npm shim. */
+/**
+ * Cache successful lookups: each resolution spawns `where.exe` and stats dozens of paths.
+ * That work is pure startup latency on every task when OpenCode is installed off PATH.
+ */
+const OPENCODE_RESOLVE_TTL_MS = 30_000;
+const resolveCache = new Map<string, { spec: LaunchSpec; at: number }>();
+
 export function resolveOpenCode(override?: string): LaunchSpec | null {
+  const key = (override || '').trim();
+  const cached = resolveCache.get(key);
+  if (cached && Date.now() - cached.at < OPENCODE_RESOLVE_TTL_MS && fs.existsSync(cached.spec.command)) {
+    return cached.spec;
+  }
+  if (cached) resolveCache.delete(key);
+  const spec = resolveOpenCodeUncached(override);
+  if (spec) resolveCache.set(key, { spec, at: Date.now() });
+  return spec;
+}
+
+/** Locate the real OpenCode binary. Prefers the native opencode.exe when the command resolves to an npm shim. */
+function resolveOpenCodeUncached(override?: string): LaunchSpec | null {
   const findAny = () => findWhereOpencode() || findOpencodeInDirs(extraOpencodeDirs());
   let candidate = override && override.trim() ? override.trim().replace(/^"|"$/g, '') : findAny();
   if (!candidate) return null;
