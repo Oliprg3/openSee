@@ -12,8 +12,8 @@ export const OVERLAY_H = 700;
 // Collapsed overlay shows only the mascot orb (top center), so only its square takes mouse input.
 export const PILL_HIT: Rectangle = { x: 327, y: 0, width: 66, height: 66 };
 // Top bar only (no panel below).
-export const BAR_HIT: Rectangle = { x: 14, y: 0, width: 692, height: 60 };
-export const PANEL_HIT: Rectangle = { x: 14, y: 0, width: 692, height: 652 };
+export const BAR_HIT: Rectangle = { x: 90, y: 0, width: 540, height: 42 };
+export const PANEL_HIT: Rectangle = { x: 90, y: 0, width: 540, height: 634 };
 const RING_THICKNESS = 24;
 const GUIDE_HIDE_MS = 15000;
 const HIT_POLL_MS = 45;

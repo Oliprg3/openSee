@@ -1656,7 +1656,7 @@ export function App() {
   const header = ui.expanded ? (
     <div className="hdr">
       <div className="hdrMain">
-        <Mascot size={32} className={mascotState} />
+        <Mascot size={22} className={mascotState} />
         {!ui.panel && !active && voice.phase === 'idle' ? (
           <input
             ref={barInputRef}
@@ -1723,9 +1723,9 @@ export function App() {
           onClick={toggleVoice}
         >
           {voice.phase === 'transcribing' ? (
-            <Icon name="loader" size={15} className="spin" />
+            <Icon name="loader" size={12} className="spin" />
           ) : (
-            <Icon name="mic" size={15} />
+            <Icon name="mic" size={12} />
           )}
         </button>
         <button
@@ -1736,14 +1736,14 @@ export function App() {
           aria-label="Toggle light and dark theme"
         >
           <span className={cls('themeSide', theme === 'light' && 'on')}>
-            <Icon name="sun" size={13} />
+            <Icon name="sun" size={10} />
           </span>
           <span className={cls('themeSide', theme === 'dark' && 'on')}>
-            <Icon name="moon" size={12} />
+            <Icon name="moon" size={10} />
           </span>
         </button>
         <button type="button" className="iconBtn" title="Settings" onClick={() => window.openSee.openSettings()}>
-          <Icon name="gear" size={15} />
+          <Icon name="gear" size={12} />
         </button>
         <button
           type="button"
@@ -1752,7 +1752,7 @@ export function App() {
           aria-label="Close OpenSee"
           onClick={() => window.openSee.quitApp()}
         >
-          <Icon name="power" size={15} />
+          <Icon name="power" size={12} />
         </button>
         <button
           type="button"
@@ -1761,7 +1761,7 @@ export function App() {
           aria-label="Minimize to icon"
           onClick={() => window.openSee.overlayCollapse()}
         >
-          <Icon name="chevronUp" size={16} />
+          <Icon name="chevronUp" size={13} />
         </button>
         {!ui.panel ? (
           <button
@@ -1771,7 +1771,7 @@ export function App() {
             aria-label="Open panel"
             onClick={() => window.openSee.overlayExpand(true)}
           >
-            <Icon name="chevronDown" size={16} />
+            <Icon name="chevronDown" size={13} />
           </button>
         ) : null}
       </div>
