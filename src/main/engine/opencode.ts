@@ -164,13 +164,18 @@ const resolveCache = new Map<string, { spec: LaunchSpec; at: number }>();
 
 export function resolveOpenCode(override?: string): LaunchSpec | null {
   const key = (override || '').trim();
-  const cached = resolveCache.get(key);
-  if (cached && Date.now() - cached.at < OPENCODE_RESOLVE_TTL_MS && fs.existsSync(cached.spec.command)) {
-    return cached.spec;
+  // Only cache the PATH/directory lookup (no override). An explicit path is cheap to
+  // re-resolve and may gain a sibling opencode.exe after the first lookup.
+  const useCache = key === '';
+  if (useCache) {
+    const cached = resolveCache.get(key);
+    if (cached && Date.now() - cached.at < OPENCODE_RESOLVE_TTL_MS && fs.existsSync(cached.spec.command)) {
+      return cached.spec;
+    }
+    if (cached) resolveCache.delete(key);
   }
-  if (cached) resolveCache.delete(key);
   const spec = resolveOpenCodeUncached(override);
-  if (spec) resolveCache.set(key, { spec, at: Date.now() });
+  if (useCache && spec) resolveCache.set(key, { spec, at: Date.now() });
   return spec;
 }
 

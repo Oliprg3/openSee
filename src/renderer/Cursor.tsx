@@ -17,6 +17,7 @@ import {
   type InkShape,
 } from '../shared/ink';
 import { cls } from './util';
+import { CURSOR_COLORS, CURSOR_ROWS } from './cursorArt';
 
 interface TypingState {
   x: number;
@@ -35,41 +36,18 @@ interface LabelState {
 
 const MAX_LABELS = 4;
 
-// Pixel-art pointer drawn as a grid: "o" outline, "p" pink fill, "h" highlight, "." empty.
-const POINTER_ROWS = [
-  'o...........',
-  'oo..........',
-  'ohpo........',
-  'ohppo.......',
-  'ohpppo......',
-  'ohppppo.....',
-  'ohpppppo....',
-  'ohppppppo...',
-  'ohpppppppo..',
-  'ohppppppppo.',
-  'ohppppooooo.',
-  'ohppopppo...',
-  'ohpo.opppo..',
-  'ooo...oppo..',
-  '.......oo...',
-];
-const POINTER_PX = 2;
-const POINTER_FILL: Record<string, string> = { o: '#2a0d18', p: '#ff4f9a', h: '#ffb3d1' };
-
-/** The agent pointer: a crisp pixel arrow with no background or ring. */
+/** The agent pointer: the same 16x16 pixel arrow as the app logo (cursorArt.ts), no background or ring. */
 function PixelPointer() {
   const rects: ReactNode[] = [];
-  POINTER_ROWS.forEach((row, y) => {
+  CURSOR_ROWS.forEach((row, y) => {
     for (let x = 0; x < row.length; x++) {
-      const fill = POINTER_FILL[row[x]];
+      const fill = CURSOR_COLORS[row[x]];
       if (!fill) continue;
-      rects.push(<rect key={`${x}-${y}`} x={x * POINTER_PX} y={y * POINTER_PX} width={POINTER_PX} height={POINTER_PX} fill={fill} />);
+      rects.push(<rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={fill} />);
     }
   });
-  const width = Math.max(...POINTER_ROWS.map((r) => r.length)) * POINTER_PX;
-  const height = POINTER_ROWS.length * POINTER_PX;
   return (
-    <svg className="agentPointer" width={width} height={height} viewBox={`0 0 ${width} ${height}`} shapeRendering="crispEdges">
+    <svg className="agentPointer" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
       {rects}
     </svg>
   );
