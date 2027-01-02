@@ -1,5 +1,6 @@
 // Inline SVG icon set. Stroke icons inherit currentColor.
 import type { CSSProperties, ReactNode } from 'react';
+import { CURSOR_COLORS, CURSOR_ROWS } from './cursorArt';
 
 const PATHS = {
   gear:
@@ -172,7 +173,9 @@ export function Icon({
 }
 
 /**
- * The OpenSee logo: a soft pink smiling cloud. The eyes blink open and closed.
+ * The OpenSee logo: a chunky pink pixel-art cursor. It renders the exact same
+ * 16x16 grid as resources/icon.ico / tray.png (generated into ./cursorArt by
+ * scripts/make-icons.ps1), so the mark inside the opened app matches the exe.
  */
 export function Mascot({ size = 34, className }: { size?: number; className?: string }) {
   return (
@@ -181,31 +184,21 @@ export function Mascot({ size = 34, className }: { size?: number; className?: st
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 512 512" fill="none">
-        {/* Back cloud lobes (deeper pink) */}
-        <g fill="#f27fa9">
-          <circle cx="362" cy="214" r="68" />
-          <circle cx="428" cy="288" r="76" />
-          <circle cx="328" cy="300" r="86" />
-          <rect x="290" y="300" width="200" height="92" rx="46" />
-        </g>
-        {/* Front cloud (light pink) */}
-        <g fill="#ffb4d2">
-          <circle cx="182" cy="236" r="132" />
-          <circle cx="96" cy="322" r="86" />
-          <circle cx="398" cy="322" r="84" />
-          <rect x="96" y="290" width="302" height="118" rx="59" />
-        </g>
-        {/* Cheeks */}
-        <circle cx="143" cy="345" r="10" fill="#ff8fa8" />
-        <circle cx="367" cy="345" r="10" fill="#ff8fa8" />
-        {/* Smile */}
-        <path d="M200 326Q256 366 312 326" stroke="#1c1f24" strokeWidth="19" strokeLinecap="round" />
-        {/* Blinking eyes */}
-        <g className="cloudEye">
-          <rect x="162" y="262" width="36" height="48" rx="18" fill="#1c1f24" />
-          <rect x="312" y="262" width="36" height="48" rx="18" fill="#1c1f24" />
-        </g>
+      <svg viewBox="0 0 16 16" shapeRendering="crispEdges" focusable="false">
+        {CURSOR_ROWS.flatMap((row, y) =>
+          row.split('').map((ch, x) =>
+            ch === '.' ? null : (
+              <rect
+                key={`${x}-${y}`}
+                x={x}
+                y={y}
+                width={1.04}
+                height={1.04}
+                fill={CURSOR_COLORS[ch] ?? '#ff52a4'}
+              />
+            ),
+          ),
+        )}
       </svg>
     </span>
   );
