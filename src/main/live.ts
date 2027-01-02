@@ -70,6 +70,26 @@ export const LIVE_TOOL_DECLS: LiveToolDecl[] = [
   },
 ];
 
+/** Silence needed before the server ends a spoken turn. */
+export const LIVE_SILENCE_MS = 550;
+
+/** Non-speech annotations and filler that speech models emit for noise instead of words. */
+const NOISE_ONLY_RE = /^[\s[(*<{][^\])*>}]*[\])*>}]$/;
+const FILLER_RE = /^\W*(uh+|um+|hmm+|mm+|ah+|oh+|eh+|huh|bye|you|thank you|thanks for watching)\W*$/i;
+
+/**
+ * True when a transcript fragment is not words a person said to the assistant: empty text,
+ * punctuation only, bracketed sound tags like "[music]" or "(keyboard clicking)", or filler that
+ * speech models often hallucinate from background noise.
+ */
+export function isNoiseTranscript(text: unknown): boolean {
+  const s = String(text ?? '').trim();
+  if (!s) return true;
+  if (!/[\p{L}\p{N}]/u.test(s)) return true;
+  if (NOISE_ONLY_RE.test(s)) return true;
+  return FILLER_RE.test(s);
+}
+
 export const LIVE_SYSTEM_PROMPT =
   'You are OpenSee, a live voice desktop agent on the user\'s Windows computer. ' +
   'You hear the user continuously through the microphone and answer out loud in a natural, ' +
@@ -197,7 +217,13 @@ export function buildGeminiSetup(
     outputAudioTranscription: {},
     realtimeInputConfig: {
       activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
-      automaticActivityDetection: { silenceDurationMs: 300 },
+      // Less eager voice detection: ignore quiet background noise, and only end a turn after real silence.
+      automaticActivityDetection: {
+        startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+        endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+        prefixPaddingMs: 200,
+        silenceDurationMs: LIVE_SILENCE_MS,
+      },
     },
     contextWindowCompression: { slidingWindow: {} },
     sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
@@ -220,7 +246,10 @@ export function buildOpenAiSessionUpdate(
           format: { type: 'audio/pcm', rate: 24000 },
           turn_detection: {
             type: 'server_vad',
-            silence_duration_ms: 300,
+            // Higher threshold = only clearly voiced audio starts a turn (not fans, keyboard, or room noise).
+            threshold: 0.75,
+            prefix_padding_ms: 300,
+            silence_duration_ms: LIVE_SILENCE_MS,
             create_response: true,
             interrupt_response: true,
           },
@@ -572,7 +601,7 @@ class LiveConnection {
     if (parsed.outputText) {
       this.cb.onEvent({ kind: 'output-text', text: parsed.outputText });
     }
-    if (parsed.inputText) {
+    if (parsed.inputText && !isNoiseTranscript(parsed.inputText)) {
       this.cb.onEvent({
         kind: 'input-text',
         text: parsed.inputText,
