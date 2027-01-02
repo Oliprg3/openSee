@@ -17,14 +17,7 @@ import {
   type InkShape,
 } from '../shared/ink';
 import { cls } from './util';
-import { Mascot } from './icons';
-
-interface Ripple {
-  id: number;
-  x: number;
-  y: number;
-  button: string;
-}
+import { CURSOR_COLORS, CURSOR_ROWS } from './cursorArt';
 
 interface TypingState {
   x: number;
@@ -42,6 +35,23 @@ interface LabelState {
 }
 
 const MAX_LABELS = 4;
+
+/** The agent pointer: the same 16x16 pixel arrow as the app logo (cursorArt.ts), no background or ring. */
+function PixelPointer() {
+  const rects: ReactNode[] = [];
+  CURSOR_ROWS.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      const fill = CURSOR_COLORS[row[x]];
+      if (!fill) continue;
+      rects.push(<rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={fill} />);
+    }
+  });
+  return (
+    <svg className="agentPointer" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
+      {rects}
+    </svg>
+  );
+}
 
 // ---------------- ink annotations ----------------
 
@@ -337,7 +347,7 @@ export function CursorApp() {
   const [pos, setPos] = useState({ x: -120, y: -120 });
   const [active, setActive] = useState(false);
   const [typing, setTyping] = useState<TypingState | null>(null);
-  const [ripples, setRipples] = useState<Ripple[]>([]);
+  const [pressed, setPressed] = useState(false);
   const [labels, setLabels] = useState<LabelState[]>([]);
   const [ink, setInk] = useState<InkPayload | null>(null);
 
@@ -347,7 +357,7 @@ export function CursorApp() {
   const activeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const labelTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const rippleSeq = useRef(0);
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const labelSeq = useRef(0);
 
   // Ink scenes: the preload replays the latest payload, so this also catches ink drawn before mount.
@@ -426,11 +436,13 @@ export function CursorApp() {
         stopGlide();
         setPos({ x, y });
         showRing(620);
-        const id = ++rippleSeq.current;
-        setRipples((list) => [...list.slice(-7), { id, x, y, button: ev.button || 'left' }]);
-        window.setTimeout(() => {
-          setRipples((list) => list.filter((r) => r.id !== id));
-        }, 720);
+        // Click feedback is the pointer itself pressing down, with no extra rings.
+        setPressed(true);
+        if (pressTimer.current) clearTimeout(pressTimer.current);
+        pressTimer.current = setTimeout(() => {
+          pressTimer.current = null;
+          setPressed(false);
+        }, 140);
         return;
       }
 
@@ -479,6 +491,7 @@ export function CursorApp() {
       stopGlide();
       if (activeTimer.current) clearTimeout(activeTimer.current);
       if (typingTimer.current) clearTimeout(typingTimer.current);
+      if (pressTimer.current) clearTimeout(pressTimer.current);
       clearLabels();
     };
   }, []);
@@ -488,27 +501,11 @@ export function CursorApp() {
       <InkLayer payload={ink} />
 
       <div
-        className={cls('agentCursor', active && 'on', typing && 'isTyping')}
+        className={cls('agentCursor', active && 'on', pressed && 'pressed')}
         style={{ transform: `translate3d(${pos.x}px, ${pos.y}px, 0)` }}
       >
-        <span className="agentCursorRing" />
-        <span className="agentCursorHalo" />
-        <span className="agentCursorIcon" aria-hidden="true">
-          <Mascot size={18} />
-        </span>
+        <PixelPointer />
       </div>
-
-      {ripples.map((r) => (
-        <span
-          key={r.id}
-          className={cls('agentRipple', r.button !== 'left' && 'isAlt')}
-          style={{ transform: `translate3d(${r.x}px, ${r.y}px, 0)` }}
-        >
-          <i className="agentRippleWave" />
-          <i className="agentRippleWave agentRippleWave2" />
-          <i className="agentRippleCore" />
-        </span>
-      ))}
 
       {labels.map((l) => (
         <span
