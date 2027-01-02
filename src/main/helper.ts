@@ -61,6 +61,10 @@ export interface HelperLike {
   /** Background screen-change monitor (optional for fakes): thumbnail sampling with no screenshots. */
   watchStart?(opts?: { intervalMs?: number; cols?: number; rows?: number; threshold?: number }): Promise<{ running?: boolean }>;
   watchStop?(): Promise<{ running?: boolean }>;
+  /** Hide the real arrow/hand/text pointers while the agent pointer is active. Optional for fakes. */
+  cursorHide?(): Promise<unknown>;
+  /** Restore the user's own pointers. Optional for fakes. */
+  cursorShow?(): Promise<unknown>;
   watchState?(): Promise<ScreenWatchState>;
   open(args: { target: string }): Promise<unknown>;
   dispose(): void;
@@ -278,6 +282,12 @@ export class HelperClient implements HelperLike {
       },
       5000,
     );
+  }
+  cursorHide(): Promise<unknown> {
+    return this.call('cursorHide', {}, 5000);
+  }
+  cursorShow(): Promise<unknown> {
+    return this.call('cursorShow', {}, 5000);
   }
   watchStop(): Promise<{ running?: boolean }> {
     return this.call('watchStop', {}, 5000);

@@ -56,6 +56,9 @@ export class WindowManager {
   /** Ink annotations shown on every display's cursor overlay (global DIP scene). */
   private inkScene: InkScene = { rev: 0, shapes: [] };
   private cursorHideTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Whether the agent pointer is currently the visible pointer (drives hiding the real one). */
+  private agentPointerOn = false;
+  private pointerHook: ((on: boolean) => void) | null = null;
   private cursorRebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private ringState: RingState = 'idle';
   private guideWin: BrowserWindow | null = null;
@@ -874,10 +877,26 @@ export class WindowManager {
     }, ms);
   }
 
+  /** Called with true while the agent pointer is shown, false when it goes idle. */
+  setPointerHook(fn: (on: boolean) => void): void {
+    this.pointerHook = fn;
+  }
+
+  private setAgentPointer(on: boolean): void {
+    if (this.agentPointerOn === on) return;
+    this.agentPointerOn = on;
+    try {
+      this.pointerHook?.(on);
+    } catch {
+      /* ignore */
+    }
+  }
+
   /** Route a helper cursor event (physical screen pixels) to the overlay window of its display. */
   handleCursorEvent(ev: Record<string, unknown>): void {
     const kind = String(ev?.kind || '');
     if (kind !== 'glide' && kind !== 'click' && kind !== 'typing' && kind !== 'typed' && kind !== 'label') return;
+    this.setAgentPointer(true);
     const toDip = (x: unknown, y: unknown): { x: number; y: number } | null => {
       const fx = Number(x);
       const fy = Number(y);
@@ -982,6 +1001,8 @@ export class WindowManager {
       clearTimeout(this.cursorHideTimer);
       this.cursorHideTimer = null;
     }
+    // The agent is idle (or waiting on the user): give the real pointer back even if ink remains.
+    this.setAgentPointer(false);
     // Ink annotations stay on screen until cleared, replaced or a new task starts.
     if (this.hasInk()) return;
     for (const c of this.cursors) {

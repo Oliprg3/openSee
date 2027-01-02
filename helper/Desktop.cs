@@ -62,6 +62,9 @@ namespace OpenSee
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] public static extern IntPtr CreateCursor(IntPtr hInst, int xHot, int yHot, int w, int h, byte[] andPlane, byte[] xorPlane);
+        [DllImport("user32.dll")] public static extern bool SetSystemCursor(IntPtr hcur, uint id);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pvParam, uint winIni);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extra);
         [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
@@ -259,6 +262,9 @@ namespace OpenSee
             try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
             catch { try { Native.SetProcessDPIAware(); } catch { } }
             try { Native.timeBeginPeriod(1); } catch { }
+            // Recover the user's cursors if a previous helper exited while the agent pointer was active.
+            try { Native.SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, 0); } catch { }
+            AppDomain.CurrentDomain.ProcessExit += delegate { try { RestoreSystemCursor(); } catch { } };
             ignorePids.Add(myPid);
             try { Thread hookThread = new Thread(EscHookThread); hookThread.IsBackground = true; hookThread.Start(); } catch { }
             Console.InputEncoding = Encoding.UTF8;
@@ -535,6 +541,44 @@ namespace OpenSee
             return list.ToArray();
         }
 
+        // While the agent acts, the real arrow/hand/text pointers are replaced by invisible cursors so
+        // only the agent's pink pointer (drawn by the overlay) is visible. Restored from the user's scheme.
+        private const uint SPI_SETCURSORS = 0x0057;
+        private static readonly uint[] HiddenCursorIds = new uint[] { 32512, 32513, 32514, 32515, 32649, 32650 };
+        private static bool systemCursorHidden;
+
+        private static Dictionary<string, object> HideSystemCursor()
+        {
+            if (!systemCursorHidden)
+            {
+                byte[] andPlane = new byte[128];
+                for (int i = 0; i < andPlane.Length; i++) andPlane[i] = 0xFF;
+                byte[] xorPlane = new byte[128];
+                foreach (uint id in HiddenCursorIds)
+                {
+                    IntPtr c = Native.CreateCursor(IntPtr.Zero, 0, 0, 32, 32, andPlane, xorPlane);
+                    if (c != IntPtr.Zero) Native.SetSystemCursor(c, id); // the system takes ownership of the handle
+                }
+                systemCursorHidden = true;
+            }
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["hidden"] = true;
+            return r;
+        }
+
+        private static Dictionary<string, object> RestoreSystemCursor()
+        {
+            if (systemCursorHidden)
+            {
+                // SPI_SETCURSORS reloads every cursor from the user's current scheme.
+                Native.SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, 0);
+                systemCursorHidden = false;
+            }
+            Dictionary<string, object> r = new Dictionary<string, object>();
+            r["hidden"] = false;
+            return r;
+        }
+
         private static object Handle(string cmd, Dictionary<string, object> args)
         {
             TrackForeground();
@@ -543,6 +587,8 @@ namespace OpenSee
                 case "info": return Info();
                 case "watchStart": return WatchStart(args);
                 case "watchStop": return WatchStop();
+                case "cursorHide": return HideSystemCursor();
+                case "cursorShow": return RestoreSystemCursor();
                 case "watchState": return WatchState();
                 case "windows": return WindowsList();
                 case "remember": return Remember(args);
