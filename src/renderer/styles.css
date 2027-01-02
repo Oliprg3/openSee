@@ -1283,7 +1283,6 @@ input:focus, textarea:focus, select:focus { outline: none; }
   transition: transform 0.12s ease-out;
 }
 .agentCursor.pressed .agentPointer { transform: scale(0.82); }
-}
 
 .agentTyping { position: absolute; left: 0; top: 0; will-change: transform; }
 .agentTypingBubble {
