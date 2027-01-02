@@ -261,6 +261,10 @@ if (!gotLock) {
     }
 
     windows = new WindowManager();
+    windows.setPointerHook((on) => {
+      const call = on ? helper?.cursorHide?.() : helper?.cursorShow?.();
+      void Promise.resolve(call).catch(() => undefined);
+    });
     windows.setTheme(store.settings.theme);
     windows.onRestoreFocus = () => {
       void restoreFocus();
@@ -436,6 +440,12 @@ if (!gotLock) {
       }
       try {
         runner?.destroy();
+      } catch {
+        /* ignore */
+      }
+      try {
+        // Give the user's real pointer back before the helper goes away.
+        await helper?.cursorShow?.().catch(() => undefined);
       } catch {
         /* ignore */
       }
