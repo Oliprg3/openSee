@@ -6,6 +6,7 @@ import {
   buildGeminiSetup,
   buildOpenAiSessionUpdate,
   geminiLiveUrl,
+  isNoiseTranscript,
   liveModelsFor,
   openAiRealtimeUrl,
   parseGeminiMessage,
@@ -13,7 +14,7 @@ import {
   pickLiveTargets,
 } from '../src/main/live';
 import type { VoiceProvider } from '../src/main/voice';
-import { floatPcm16ToBase64 } from '../src/renderer/voice';
+import { floatPcm16ToBase64, gateFrame, LIVE_GATE_HANGOVER_MS } from '../src/renderer/voice';
 
 describe('live provider selection and URLs', () => {
   const base = {
@@ -498,5 +499,47 @@ describe('live service over a local WebSocket', () => {
     );
     expect(liveTestMeta.urls[0]).toContain('/v1/realtime?model=');
     expect(liveTestMeta.auths[0]).toBe('Bearer test-key');
+  });
+});
+
+describe('live noise rejection', () => {
+  it('drops sound tags, punctuation and filler instead of words', () => {
+    for (const noise of ['[music]', '(keyboard clicking)', '*cough*', '...', '', '  ', 'uh', 'Hmm.', 'Thank you.']) {
+      expect(isNoiseTranscript(noise)).toBe(true);
+    }
+  });
+
+  it('keeps real words, including short commands', () => {
+    for (const speech of ['open calculator', 'yes', 'no', 'stop', 'Send it to Sara', 'what time is it?']) {
+      expect(isNoiseTranscript(speech)).toBe(false);
+    }
+  });
+
+  it('asks for quiet voice detection from both providers', () => {
+    const gem = buildGeminiSetup('gemini-live-1', 'p', []) as { setup: any };
+    const aad = gem.setup.realtimeInputConfig.automaticActivityDetection;
+    expect(aad.startOfSpeechSensitivity).toBe('START_SENSITIVITY_LOW');
+    expect(aad.endOfSpeechSensitivity).toBe('END_SENSITIVITY_LOW');
+    const oa = buildOpenAiSessionUpdate() as any;
+    expect(oa.session.audio.input.turn_detection.threshold).toBeGreaterThanOrEqual(0.7);
+    expect(oa.session.audio.input.turn_detection.silence_duration_ms).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe('live input gate', () => {
+  const loud = new Float32Array(2048).fill(0.2);
+  const quiet = new Float32Array(2048).fill(0.002);
+
+  it('opens on speech and holds open through the hangover', () => {
+    const a = gateFrame(loud, -Infinity, 1000);
+    expect(a.open).toBe(true);
+    const b = gateFrame(quiet, a.lastVoiceAt, 1000 + LIVE_GATE_HANGOVER_MS - 1);
+    expect(b.open).toBe(true);
+    const c = gateFrame(quiet, b.lastVoiceAt, 1000 + LIVE_GATE_HANGOVER_MS + 1);
+    expect(c.open).toBe(false);
+  });
+
+  it('keeps room noise closed when no speech was heard', () => {
+    expect(gateFrame(quiet, -Infinity, 5000).open).toBe(false);
   });
 });

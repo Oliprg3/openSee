@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveVoiceStatus } from '../shared/api';
 import type { Mode } from '../shared/types';
-import { downsample, floatPcm16ToBase64, micErrorMessage, rms } from './voice';
+import { downsample, floatPcm16ToBase64, gateFrame, micErrorMessage, rms } from './voice';
 
 interface LiveCapture {
   stream: MediaStream;
@@ -58,6 +58,7 @@ export function useLiveVoice(): LiveVoiceControls {
   const inputBufRef = useRef('');
   const outputBufRef = useRef('');
   const lastLevelAtRef = useRef(0);
+  const lastVoiceAtRef = useRef(-Infinity);
 
   const outCtxRef = useRef<AudioContext | null>(null);
   const outSourcesRef = useRef<AudioBufferSourceNode[]>([]);
@@ -392,14 +393,17 @@ export function useLiveVoice(): LiveVoiceControls {
         if (!input || !input.length) return;
         const rate = inputRateRef.current || 16000;
         const ds = downsample(input, ctx.sampleRate || 48000, rate);
+        // Room noise is sent as silence, so the model hears no background sound to transcribe.
+        const now = performance.now();
+        const gate = gateFrame(input, lastVoiceAtRef.current, now);
+        lastVoiceAtRef.current = gate.lastVoiceAt;
         if (ds.length) {
           try {
-            window.openSee.sendLiveAudio(floatPcm16ToBase64(ds));
+            window.openSee.sendLiveAudio(floatPcm16ToBase64(gate.open ? ds : new Float32Array(ds.length)));
           } catch {
             /* ignore */
           }
         }
-        const now = performance.now();
         if (now - lastLevelAtRef.current >= 70) {
           lastLevelAtRef.current = now;
           const target = Math.min(1, rms(input) * 16);

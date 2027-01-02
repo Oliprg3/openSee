@@ -81,6 +81,27 @@ export function rms(chunk: Float32Array): number {
   return Math.sqrt(sum / chunk.length);
 }
 
+/** Live mode: frames quieter than this (RMS) are room noise, not speech. */
+export const LIVE_GATE_RMS = 0.02;
+/** Live mode: keep passing audio this long after the last loud frame so word endings survive. */
+export const LIVE_GATE_HANGOVER_MS = 400;
+
+/**
+ * Decide whether a live-mode frame is speech. Returns open=false for quiet frames after the
+ * hangover; the caller should then send silence (zeros) for that frame, not drop it, so the
+ * server still sees a continuous stream and can detect the end of a turn.
+ */
+export function gateFrame(
+  samples: Float32Array,
+  lastVoiceAt: number,
+  now: number,
+  gate = LIVE_GATE_RMS,
+  hangoverMs = LIVE_GATE_HANGOVER_MS,
+): { open: boolean; lastVoiceAt: number } {
+  if (rms(samples) >= gate) return { open: true, lastVoiceAt: now };
+  return { open: now - lastVoiceAt < hangoverMs, lastVoiceAt };
+}
+
 /** Concatenate recorded chunks into one buffer. */
 export function concatChunks(chunks: Float32Array[]): Float32Array {
   let total = 0;
