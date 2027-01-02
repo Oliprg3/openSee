@@ -17,6 +17,7 @@ import {
   type InkShape,
 } from '../shared/ink';
 import { cls } from './util';
+import { Mascot } from './icons';
 
 interface Ripple {
   id: number;
@@ -492,6 +493,9 @@ export function CursorApp() {
       >
         <span className="agentCursorRing" />
         <span className="agentCursorHalo" />
+        <span className="agentCursorIcon" aria-hidden="true">
+          <Mascot size={18} />
+        </span>
       </div>
 
       {ripples.map((r) => (

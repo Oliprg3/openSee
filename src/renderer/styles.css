@@ -530,9 +530,9 @@ input:focus, textarea:focus, select:focus { outline: none; }
   border-radius: 22px;
   display: grid;
   place-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-md), var(--edge-hi);
+  background: transparent;
+  border: none;
+  box-shadow: none;
   animation: mascotFloat 5s ease-in-out infinite;
 }
 .heroOverline {
@@ -1302,6 +1302,18 @@ input:focus, textarea:focus, select:focus { outline: none; }
 .agentCursor.on .agentCursorHalo { opacity: 1; transform: scale(1); }
 .agentCursor.isTyping .agentCursorRing { transform: scale(0.9); border-color: #ffc7da; }
 .agentCursor.isTyping .agentCursorHalo { opacity: 0.65; transform: scale(0.82); }
+.agentCursorIcon {
+  position: absolute;
+  left: -2px;
+  top: -1px;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.agentCursor.on .agentCursorIcon { opacity: 1; }
 
 .agentRipple { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .agentRippleWave {
@@ -1456,9 +1468,9 @@ html[data-theme='dark'][data-route='settings'] body {
   border-radius: 12px;
   display: grid;
   place-items: center;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-sm), var(--edge-hi);
+  background: transparent;
+  border: none;
+  box-shadow: none;
   flex: none;
 }
 .sideName { font-size: 17px; font-weight: 720; letter-spacing: -0.02em; color: var(--ink); line-height: 1.15; }
@@ -1857,9 +1869,9 @@ select option { background: var(--bg); color: var(--ink); }
   border-radius: 24px;
   display: grid;
   place-items: center;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-md), var(--edge-hi);
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 .aboutHero h1 { font-size: 30px; font-weight: 760; letter-spacing: -0.03em; color: var(--ink); margin: 6px 0 0; display: flex; align-items: baseline; gap: 9px; }
 .aboutVer { font-size: 12.5px; font-weight: 560; color: var(--muted); letter-spacing: 0; }
@@ -1993,9 +2005,9 @@ html[data-theme='dark'] .select { background-image: url("data:image/svg+xml,%3Cs
   display: grid;
   place-items: center;
   padding: 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-md), var(--edge-hi);
+  background: transparent;
+  border: none;
+  box-shadow: none;
   color: var(--ink);
   cursor: pointer;
   animation: orbPop 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -2228,10 +2240,10 @@ html[data-theme='dark'] .select { background-image: url("data:image/svg+xml,%3Cs
 .orbBtn, .barSkin, .panelSkin {
   background: var(--surface);
 }
-.orbBtn { border-color: var(--line-2); }
+.orbBtn { background: transparent; border-color: transparent; }
 .heroMascot, .aboutMascot, .brandTile {
-  background: var(--surface-3);
-  border-color: var(--line);
+  background: transparent;
+  border-color: transparent;
 }
 .newTaskBtn, .composerSend, .followUpSend, .btnAccent {
   background: linear-gradient(135deg, var(--pink-1), var(--pink-2));
