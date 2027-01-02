@@ -2,11 +2,12 @@
 
 A fast, minimalist Windows desktop agent overlay: **See it. Say it. Done.**
 
-openSee watches your screen, understands plain-language tasks, and acts on your desktop — clicking, typing, scrolling, drawing, opening apps and the web — while staying out of the way as a lightweight always-on-top overlay.
 
+openSee watches your screen, understands plain-language tasks, and acts on your desktop clicking, typing, scrolling, drawing, opening apps and the web  while out of the way as a lightweight always-on-top overlay.
+ 
 ## Setup
 
-openSee runs from source. You need Windows 10/11 (x64), Node.js 20+ and npm, PowerShell, and the .NET Framework `csc.exe` (it ships with Windows).
+openSee runs from source. You need Windows 10/11 (x64), Node.js 20+ and npm, PowerShell, and the .NET Framework `csc` (it ships with Windows).
 
 ```powershell
 git clone https://github.com/Oliprg3/openSee.git
@@ -22,18 +23,14 @@ npm start
 
 On the first launch, open **Settings** and pick one engine:
 
-- **Direct engine** — **Settings > Models & Providers**, then add a provider. Enter its base URL (for example `https://api.openai.com/v1` or `https://api.anthropic.com`) and your API key. Then pick a model.
-- **OpenCode engine** (default) — install the OpenCode command line: `npm i -g opencode-ai`. Then pick a model in **Settings > OpenCode**.
-
-### Use it
-
+- **Direct engine** — * > Models & Providers**, then add a provider. Enter its base URL (for example `https://api.openai.com/v1` or `https://api.anthropic.com`) and your API key. Then pick a model.
+- **OpenCode engine** ) — install the OpenCode command line: `npm i -g opencode-ai`. Then pick a model in **Settings > OpenCode**
+### Use i
 - `Ctrl+Shift+Space` — open or close the overlay.
 - Type a task in the overlay. Choose **Act**, **Dry run** or **Guide**.
 - `Ctrl+Alt+V` — start or stop voice input.
-- `Ctrl+Shift+Q` — quit openSee.
-
-### Build your own `.exe` (optional)
-
+- `Ctrl+Shift+Q` — quit
+### Build your own `.exe` (optional
 ```powershell
 npm run dist
 ```
