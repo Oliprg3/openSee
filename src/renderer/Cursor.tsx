@@ -18,13 +18,6 @@ import {
 } from '../shared/ink';
 import { cls } from './util';
 
-interface Ripple {
-  id: number;
-  x: number;
-  y: number;
-  button: string;
-}
-
 interface TypingState {
   x: number;
   y: number;
@@ -41,6 +34,46 @@ interface LabelState {
 }
 
 const MAX_LABELS = 4;
+
+// Pixel-art pointer drawn as a grid: "o" outline, "p" pink fill, "h" highlight, "." empty.
+const POINTER_ROWS = [
+  'o...........',
+  'oo..........',
+  'ohpo........',
+  'ohppo.......',
+  'ohpppo......',
+  'ohppppo.....',
+  'ohpppppo....',
+  'ohppppppo...',
+  'ohpppppppo..',
+  'ohppppppppo.',
+  'ohppppooooo.',
+  'ohppopppo...',
+  'ohpo.opppo..',
+  'ooo...oppo..',
+  '.......oo...',
+];
+const POINTER_PX = 2;
+const POINTER_FILL: Record<string, string> = { o: '#2a0d18', p: '#ff4f9a', h: '#ffb3d1' };
+
+/** The agent pointer: a crisp pixel arrow with no background or ring. */
+function PixelPointer() {
+  const rects: ReactNode[] = [];
+  POINTER_ROWS.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      const fill = POINTER_FILL[row[x]];
+      if (!fill) continue;
+      rects.push(<rect key={`${x}-${y}`} x={x * POINTER_PX} y={y * POINTER_PX} width={POINTER_PX} height={POINTER_PX} fill={fill} />);
+    }
+  });
+  const width = Math.max(...POINTER_ROWS.map((r) => r.length)) * POINTER_PX;
+  const height = POINTER_ROWS.length * POINTER_PX;
+  return (
+    <svg className="agentPointer" width={width} height={height} viewBox={`0 0 ${width} ${height}`} shapeRendering="crispEdges">
+      {rects}
+    </svg>
+  );
+}
 
 // ---------------- ink annotations ----------------
 
@@ -336,7 +369,7 @@ export function CursorApp() {
   const [pos, setPos] = useState({ x: -120, y: -120 });
   const [active, setActive] = useState(false);
   const [typing, setTyping] = useState<TypingState | null>(null);
-  const [ripples, setRipples] = useState<Ripple[]>([]);
+  const [pressed, setPressed] = useState(false);
   const [labels, setLabels] = useState<LabelState[]>([]);
   const [ink, setInk] = useState<InkPayload | null>(null);
 
@@ -346,7 +379,7 @@ export function CursorApp() {
   const activeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const labelTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const rippleSeq = useRef(0);
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const labelSeq = useRef(0);
 
   // Ink scenes: the preload replays the latest payload, so this also catches ink drawn before mount.
@@ -425,11 +458,13 @@ export function CursorApp() {
         stopGlide();
         setPos({ x, y });
         showRing(620);
-        const id = ++rippleSeq.current;
-        setRipples((list) => [...list.slice(-7), { id, x, y, button: ev.button || 'left' }]);
-        window.setTimeout(() => {
-          setRipples((list) => list.filter((r) => r.id !== id));
-        }, 720);
+        // Click feedback is the pointer itself pressing down, with no extra rings.
+        setPressed(true);
+        if (pressTimer.current) clearTimeout(pressTimer.current);
+        pressTimer.current = setTimeout(() => {
+          pressTimer.current = null;
+          setPressed(false);
+        }, 140);
         return;
       }
 
@@ -478,6 +513,7 @@ export function CursorApp() {
       stopGlide();
       if (activeTimer.current) clearTimeout(activeTimer.current);
       if (typingTimer.current) clearTimeout(typingTimer.current);
+      if (pressTimer.current) clearTimeout(pressTimer.current);
       clearLabels();
     };
   }, []);
@@ -487,24 +523,11 @@ export function CursorApp() {
       <InkLayer payload={ink} />
 
       <div
-        className={cls('agentCursor', active && 'on', typing && 'isTyping')}
+        className={cls('agentCursor', active && 'on', pressed && 'pressed')}
         style={{ transform: `translate3d(${pos.x}px, ${pos.y}px, 0)` }}
       >
-        <span className="agentCursorRing" />
-        <span className="agentCursorHalo" />
+        <PixelPointer />
       </div>
-
-      {ripples.map((r) => (
-        <span
-          key={r.id}
-          className={cls('agentRipple', r.button !== 'left' && 'isAlt')}
-          style={{ transform: `translate3d(${r.x}px, ${r.y}px, 0)` }}
-        >
-          <i className="agentRippleWave" />
-          <i className="agentRippleWave agentRippleWave2" />
-          <i className="agentRippleCore" />
-        </span>
-      ))}
 
       {labels.map((l) => (
         <span
